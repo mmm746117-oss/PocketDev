@@ -1,4 +1,6 @@
 # Changelog
+## 0.5.0
+Real Foundation-backed utility subset and bounded command panel; full terminal pending. Uncompiled.
 ## 0.4.0
 Nested workspace paths, recursive explorer, refresh and containment checks. Uncompiled.
 ## 0.3.0
