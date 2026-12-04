@@ -15,6 +15,14 @@ NSString *PDRunPython(NSString *source, NSURL *library, int *status) {
         if (!path) { PyConfig_Clear(&config); return @"Invalid Python library path."; }
         PyStatus result = PyWideStringList_Append(&config.module_search_paths, path);
         PyMem_RawFree(path);
+        if (!PyStatus_Exception(result)) {
+            NSString *extensions = [library.path stringByAppendingPathComponent:@"lib-dynload"];
+            wchar_t *extensionPath = Py_DecodeLocale(extensions.fileSystemRepresentation, NULL);
+            if (extensionPath) {
+                result = PyWideStringList_Append(&config.module_search_paths, extensionPath);
+                PyMem_RawFree(extensionPath);
+            }
+        }
         if (!PyStatus_Exception(result)) result = Py_InitializeFromConfig(&config);
         NSString *error = PyStatus_Exception(result) ? [NSString stringWithUTF8String:result.err_msg ?: "Python initialization failed"] : nil;
         PyConfig_Clear(&config);
