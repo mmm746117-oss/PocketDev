@@ -132,3 +132,6 @@ User requests larger coherent integration batches after current Git verification
 
 ## Native Git device checkpoint — passed
 User reported 8/8 on iPad: repository detection, file creation, status, staging, initial commit, clean working tree, empty commit rejection, second commit. Existing repository initialization refusal was expected. Device verification is user-reported, not independent XCTest execution. Preserve this IPA as stable baseline. Next: Batch A, real on-device diagnostics with disposable workspaces, then offline Git diff, staging and branches. No additional manual regression cycle until coherent batch ready.
+
+## Batch A foundation staged
+Added App/Diagnostics.swift with sequential disposable workspace persistence/traversal, local commands, native shell pipeline, CPython arithmetic/import, offline Git init/stage/commit/empty rejection, explicit skips, timings and JSON FileDocument export. Toolbar Diagnostics sheet saves edits first. Reuses CommandPanel.python worker and runtime gate per native test. Not compiled or device tested. Limitations: no timeout/cancellation, no individual tests or live progress yet, Python process state and shell cwd may change, no UI/interactive checks, no build ID/device metadata yet. Git branch/diff/staging improvements pending. No CI dispatched; wait until coherent batch ready.
