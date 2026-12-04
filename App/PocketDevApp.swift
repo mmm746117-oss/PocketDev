@@ -13,6 +13,9 @@ struct WorkspaceView: View {
     @State private var error: String?
     @State private var preview = false
     @State private var showCommands = false
+    @AppStorage("advancedEditor") private var advancedEditor = false
+    @State private var commandHeight: CGFloat = 180
+    @State private var showCreate = false
     @State private var loaded: URL?
     @State private var original = ""
     @Environment(\.scenePhase) private var scenePhase
@@ -25,7 +28,7 @@ struct WorkspaceView: View {
                 }
             }
             .navigationTitle("PocketDev")
-            .toolbar { Button("Commands") { showCommands.toggle() } }
+            .toolbar { Button { showCreate = true } label: { Image(systemName: "plus") }; Button("Commands") { showCommands.toggle() } }
             .safeAreaInset(edge: .bottom) {
                 HStack {
                     TextField("Path, e.g. src/main.py", text: $name).textFieldStyle(.roundedBorder)
@@ -39,18 +42,32 @@ struct WorkspaceView: View {
                     HStack {
                         Text(selected.lastPathComponent + (source != original ? " •" : "")).font(.headline)
                         Spacer()
+                        Menu("Editor") { Toggle("Runestone", isOn: $advancedEditor) }
                         Button("Save") { _ = save() }.disabled(loaded != selected)
                         if ["html", "htm"].contains(selected.pathExtension.lowercased()) {
                             Button(preview ? "Editor" : "Preview") { if save() { preview.toggle() } }.disabled(loaded != selected)
                         }
                     }.padding()
                     if preview { WebPreview(file: selected, root: root) }
-                    else if loaded == selected { CodeEditor(text: $source).id(selected) }
+                    else if loaded == selected {
+                        if advancedEditor { CodeEditor(text: $source).id(selected) }
+                        else { BasicCodeEditor(text: $source).id(selected) }
+                    }
                 }
             } else { ContentUnavailableView("Select a file", systemImage: "doc.text") }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if showCommands { CommandPanel(root: root, beforeRun: { save() }, afterRun: { refresh() }).frame(height: 180).background(.regularMaterial) }
+            if showCommands {
+                VStack(spacing: 0) {
+                    HStack { Text("Commands").font(.caption); Spacer(); Button("Small") { commandHeight = 150 }; Button("Large") { commandHeight = 300 }; Button("Close") { showCommands = false } }.padding(8)
+                    CommandPanel(root: root, beforeRun: { save() }, afterRun: { refresh() })
+                }.frame(height: commandHeight).background(.regularMaterial)
+            }
+        }
+        .alert("New file", isPresented: $showCreate) {
+            TextField("src/main.py", text: $name)
+            Button("Create") { create() }
+            Button("Cancel", role: .cancel) {}
         }
         .task { refresh() }
         .onChange(of: selected) { old, new in
