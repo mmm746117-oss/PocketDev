@@ -90,9 +90,15 @@ jobs:
           assert (app / "PocketDev").is_file()
           assert list(Path("Payload").iterdir()) == [app]
           PY
-          zip -qr PocketDev-0.5.0-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-unsigned.ipa Payload
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Payload/PocketDev.app/Info.plist)
+          FLAVOR=base
+          if [ '${{ inputs.native_git }}' = 'true' ]; then FLAVOR=git; elif [ '${{ inputs.native_python }}' = 'true' ]; then FLAVOR=python; elif [ '${{ inputs.native_shell }}' = 'true' ]; then FLAVOR=shell; fi
+          NAME="PocketDev-${VERSION}-build-${GITHUB_RUN_NUMBER}-attempt-${GITHUB_RUN_ATTEMPT}-${FLAVOR}"
+          zip -qr "${NAME}.ipa" Payload
+          echo "IPA_NAME=${NAME}" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
-          name: PocketDev-0.5.0-${{ github.run_id }}-${{ github.run_attempt }}-unsigned
-          path: PocketDev-0.5.0-*-unsigned.ipa
+          name: ${{ env.IPA_NAME }}
+          path: ${{ env.IPA_NAME }}.ipa
+          if-no-files-found: error
           retention-days: 7
