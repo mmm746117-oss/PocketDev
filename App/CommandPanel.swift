@@ -18,13 +18,17 @@ struct CommandPanel: View {
     @FocusState private var commandFocused: Bool
     @State private var terminalRenderer = true
     @State private var transcript = "Local utilities — type help. Full shell not installed."
+    let root: URL
+    let selectedScript: URL?
     let beforeRun: () -> Bool
     let afterRun: () -> Void
-    init(root: URL, beforeRun: @escaping () -> Bool, afterRun: @escaping () -> Void) {
+    init(root: URL, selectedScript: URL? = nil, beforeRun: @escaping () -> Bool, afterRun: @escaping () -> Void) {
         _engine = State(initialValue: CommandSession(root: root))
         #if NATIVE_SHELL
         _nativeEngine = State(initialValue: NativeShellBackend(root: root))
         #endif
+        self.root = root
+        self.selectedScript = selectedScript
         self.beforeRun = beforeRun
         self.afterRun = afterRun
     }
@@ -36,6 +40,9 @@ struct CommandPanel: View {
             #if NATIVE_PYTHON
             Toggle("Python code (noninteractive)", isOn: $usePython).font(.caption).disabled(running)
             if usePython {
+                if let selectedScript, selectedScript.pathExtension.lowercased() == "py" {
+                    Button("Run " + selectedScript.lastPathComponent) { runScript(selectedScript) }.disabled(running)
+                }
                 Button("Python smoke test") {
                     input = "import sys, math, json, sqlite3, hashlib, zlib; assert math.sqrt(81)==9; assert json.loads(json.dumps([1,2]))==[1,2]; assert sqlite3.connect(':memory:').execute('select 42').fetchone()==(42,); assert zlib.decompress(zlib.compress(b'alpha'))==b'alpha'; print(sys.version); print('PYTHON SMOKE PASS')"
                     execute()
@@ -71,6 +78,34 @@ struct CommandPanel: View {
         input = historyIndex == history.count ? draft : history[historyIndex]
         commandFocused = true
     }
+    #if NATIVE_PYTHON
+    private func runScript(_ file: URL) {
+        guard !running, beforeRun() else { return }
+        do {
+            guard try WorkspaceFiles.safeFile(root: root, file: file),
+                  (try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max) <= 2_000_000 else {
+                transcript += "\nInvalid or oversized script."
+                return
+            }
+            let source = try String(contentsOf: file, encoding: .utf8)
+            guard let library = Bundle.main.resourceURL?.appendingPathComponent("python3.13") else { return }
+            // Encode strings as JSON literals to avoid interpolating executable syntax.
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.withoutEscapingSlashes]
+            let code = String(decoding: try encoder.encode(source), as: UTF8.self)
+            let filename = String(decoding: try encoder.encode(file.path), as: UTF8.self)
+            let wrapped = "__file__ = " + filename + "\\nexec(compile(" + code + ", __file__, 'exec'))"
+            running = true
+            transcript += "\n$ python " + file.lastPathComponent + "\n"
+            Task { @MainActor in
+                defer { running = false }
+                transcript += await Self.python.execute(source: wrapped, library: library)
+                if transcript.count > 65536 { transcript = String(transcript.suffix(65536)) }
+                afterRun()
+            }
+        } catch { transcript += "\n" + error.localizedDescription }
+    }
+    #endif
     private func execute() {
         guard !running, !input.isEmpty, beforeRun() else { return }
         running = true
