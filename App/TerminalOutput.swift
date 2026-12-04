@@ -8,7 +8,6 @@ struct TerminalOutput: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> TerminalView {
         let view = TerminalView(frame: .zero)
-        view.configureNativeColors()
         view.terminalDelegate = context.coordinator
         return view
     }
