@@ -49,6 +49,7 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) NATIVE_SHELL'
 schemes:
   PocketDev:
     build:
