@@ -43,8 +43,9 @@ NSString *PDGitInitialize(NSURL *root, int *status) {
     git_repository_init_options options = GIT_REPOSITORY_INIT_OPTIONS_INIT;
     options.flags = GIT_REPOSITORY_INIT_NO_REINIT;
     options.initial_head = "main";
-    rc = git_repository_init_ext(&repo, root.path.fileSystemRepresentation, &options);
-    NSString *result = rc < 0 ? PDGitError(rc, status) : @"Initialized Git repository.";
+    BOOL existing = PDGitMetadataSafe(root, NO);
+    rc = existing ? PDGitOpen(&repo, root) : git_repository_init_ext(&repo, root.path.fileSystemRepresentation, &options);
+    NSString *result = rc < 0 ? PDGitError(rc, status) : (existing ? @"Repository already initialized." : @"Initialized Git repository.");
     *status = rc;
     git_repository_free(repo);
     git_libgit2_shutdown();
@@ -68,7 +69,20 @@ NSString *PDGitStatus(NSURL *root, int *status) {
         for (size_t i = 0; i < count && i < 1000; i++) {
             const git_status_entry *entry = git_status_byindex(list, i);
             const git_diff_delta *delta = entry->index_to_workdir ?: entry->head_to_index;
-            if (delta) [output appendFormat:@"%u %s\n", entry->status, delta->new_file.path ?: delta->old_file.path ?: ""];
+            NSMutableArray *labels = [NSMutableArray array];
+            unsigned int flags = entry->status;
+            if (flags & GIT_STATUS_INDEX_NEW) [labels addObject:@"Staged new"];
+            if (flags & GIT_STATUS_INDEX_MODIFIED) [labels addObject:@"Staged modified"];
+            if (flags & GIT_STATUS_INDEX_DELETED) [labels addObject:@"Staged deleted"];
+            if (flags & GIT_STATUS_INDEX_RENAMED) [labels addObject:@"Staged renamed"];
+            if (flags & GIT_STATUS_INDEX_TYPECHANGE) [labels addObject:@"Staged type change"];
+            if (flags & GIT_STATUS_WT_NEW) [labels addObject:@"Untracked"];
+            if (flags & GIT_STATUS_WT_MODIFIED) [labels addObject:@"Modified"];
+            if (flags & GIT_STATUS_WT_DELETED) [labels addObject:@"Deleted"];
+            if (flags & GIT_STATUS_WT_RENAMED) [labels addObject:@"Renamed"];
+            if (flags & GIT_STATUS_WT_TYPECHANGE) [labels addObject:@"Type changed"];
+            if (flags & GIT_STATUS_CONFLICTED) [labels addObject:@"Conflict"];
+            if (delta) [output appendFormat:@"%@: %s\n", labels.count ? [labels componentsJoinedByString:@", "] : @"Changed", delta->new_file.path ?: delta->old_file.path ?: ""];
         }
         if (!count) [output appendString:@"Working tree clean."];
         if (count > 1000) [output appendString:@"[Status truncated]"];
