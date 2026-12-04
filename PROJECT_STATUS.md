@@ -110,3 +110,5 @@ Compact terminal toolbar: runtime selector, Run file/Options, activity and input
 
 ## Device regression checkpoint — 2026-12-05
 User reports 8/8 passed on iPad: persistent REPL, live interactive input, streaming output, live script input, Stop while waiting, EOF handling, Reset REPL, native shell pipeline. Treat installed IPA as stable baseline. This is user-reported device verification, not independent automated verification; concurrent panel exclusion and broader runtime isolation remain untested. Next phase: native Git integration with pinned libgit2, offline repository operations first, then HTTPS authentication and remote operations. No CI triggered.
+
+Native Git phase started: staged GitRuntime/Bridge/PDGit.h and .m with libgit2 initialization and bounded status listing, no parent repository search. Candidate upstream v1.9.1 CMake options inspected; version security review, immutable source pin, iOS static build, license, path validation and UI integration pending. Not linked or compiled; no CI triggered.
