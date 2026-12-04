@@ -11,6 +11,9 @@ struct CommandPanel: View {
     @State private var usePython = false
     @State private var scriptArguments = ""
     @State private var scriptInput = ""
+    @State private var liveInput = false
+    @State private var waitingForInput = false
+    @State private var streamedCount = 0
     @State private var showScriptOptions = false
     private static let python = PythonWorker()
     #endif
@@ -41,7 +44,7 @@ struct CommandPanel: View {
             Toggle("Experimental native shell", isOn: $useNative).font(.caption).disabled(running)
             #endif
             #if NATIVE_PYTHON
-            Toggle("Python code (noninteractive)", isOn: $usePython).font(.caption).disabled(running)
+            Toggle("Python code", isOn: $usePython).font(.caption).disabled(running)
             if usePython {
                 if let selectedScript, selectedScript.pathExtension.lowercased() == "py" {
                     HStack {
@@ -52,7 +55,8 @@ struct CommandPanel: View {
                         NavigationStack {
                             Form {
                                 Section("Arguments (one per line)") { TextEditor(text: $scriptArguments).frame(minHeight: 80) }
-                                Section("Standard input (provided before execution)") { TextEditor(text: $scriptInput).frame(minHeight: 120) }
+                                Toggle("Live input", isOn: $liveInput)
+                                if !liveInput { Section("Standard input (provided before execution)") { TextEditor(text: $scriptInput).frame(minHeight: 120) } }
                             }.navigationTitle("Python run options").toolbar { Button("Done") { showScriptOptions = false } }
                         }
                     }
@@ -67,22 +71,42 @@ struct CommandPanel: View {
             if terminalRenderer { TerminalOutput(transcript: transcript, onInput: terminalInput) }
             else { ScrollView { Text(transcript).font(.system(.footnote, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) } }
             HStack {
-                TextField("Command", text: $input).font(.system(.body, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never).focused($commandFocused).onSubmit(execute)
+                TextField("Command or Python input", text: $input).font(.system(.body, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never).focused($commandFocused).onSubmit(execute)
                 Button { recall(-1) } label: { Image(systemName: "chevron.up") }.disabled(running || historyIndex == 0)
                 Button { recall(1) } label: { Image(systemName: "chevron.down") }.disabled(running || historyIndex >= history.count)
-                Button(running ? "Running…" : "Run", action: execute).disabled(running)
+                Button(running ? "Send" : "Run", action: execute).disabled(running && !canSendInput)
                 #if NATIVE_PYTHON
                 if running && usePython { Button("Stop", role: .destructive) { PDRequestPythonStop() } }
                 #endif
                 Button("Clear") { transcript = "" }
             }
         }.padding().frame(maxHeight: .infinity)
+        #if NATIVE_PYTHON
+        .task(id: running && usePython) {
+            guard running && usePython else { return }
+            while !Task.isCancelled {
+                let chunk = PDDrainPythonOutput()
+                streamedCount += chunk.count
+                transcript += chunk
+                if transcript.count > 65536 { transcript = String(transcript.suffix(65536)) }
+                waitingForInput = PDPythonWaitingForInput()
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+        }
+        #endif
+    }
+    private var canSendInput: Bool {
+        #if NATIVE_PYTHON
+        return running && usePython && waitingForInput
+        #else
+        return false
+        #endif
     }
     private func terminalInput(_ bytes: ArraySlice<UInt8>) {
         #if NATIVE_PYTHON
         if running && usePython && bytes.elementsEqual([3]) { PDRequestPythonStop(); return }
         #endif
-        guard !running else { return }
+        guard !running || canSendInput else { return }
         if bytes.elementsEqual([13]) || bytes.elementsEqual([10]) { execute(); return }
         if bytes.elementsEqual([127]) || bytes.elementsEqual([8]) {
             if !input.isEmpty { input.removeLast() }; return
@@ -99,6 +123,12 @@ struct CommandPanel: View {
         commandFocused = true
     }
     #if NATIVE_PYTHON
+    private func finishPython(_ result: String) {
+        _ = PDDrainPythonOutput()
+        transcript += String(result.dropFirst(min(streamedCount, result.count)))
+        waitingForInput = false
+        streamedCount = 0
+    }
     private func runScript(_ file: URL) {
         guard !running, beforeRun() else { return }
         do {
@@ -129,7 +159,7 @@ struct CommandPanel: View {
             try:
                 _pd_sys.path.insert(0, _pd_os.path.dirname(_pd_file))
                 _pd_sys.argv = [_pd_file] + \(args)
-                _pd_sys.stdin = _pd_io.StringIO(\(stdin))
+                if \(liveInput ? "False" : "True"): _pd_sys.stdin = _pd_io.StringIO(\(stdin))
                 _pd_namespace = {'__name__': '__main__', '__file__': _pd_file, '__package__': None}
                 exec(compile(\(code), _pd_file, 'exec'), _pd_namespace)
             finally:
@@ -137,11 +167,14 @@ struct CommandPanel: View {
                 _pd_sys.argv[:] = _pd_old_argv
                 _pd_sys.stdin = _pd_old_stdin
             """
+            _ = PDDrainPythonOutput()
+            streamedCount = 0
             running = true
             transcript += "\n$ python " + file.lastPathComponent + "\n"
             Task { @MainActor in
                 defer { running = false }
-                transcript += await Self.python.execute(source: wrapped, library: library)
+                let result = await Self.python.execute(source: wrapped, library: library)
+                finishPython(result)
                 if transcript.count > 65536 { transcript = String(transcript.suffix(65536)) }
                 afterRun()
             }
@@ -149,6 +182,13 @@ struct CommandPanel: View {
     }
     #endif
     private func execute() {
+        #if NATIVE_PYTHON
+        if running && usePython {
+            if PDSubmitPythonInput(input) { transcript += input + "\n"; input = ""; waitingForInput = false }
+            return
+        }
+        if usePython && !running { _ = PDDrainPythonOutput(); streamedCount = 0 }
+        #endif
         guard !running, !input.isEmpty, beforeRun() else { return }
         running = true
         let line = input
@@ -165,7 +205,8 @@ struct CommandPanel: View {
                 if usePython {
                     if let library = Bundle.main.resourceURL?.appendingPathComponent("python3.13"),
                        FileManager.default.fileExists(atPath: library.path) {
-                        transcript += await Self.python.execute(source: line, library: library)
+                        let result = await Self.python.execute(source: line, library: library)
+                        finishPython(result)
                     } else { transcript += "Python standard library missing." }
                     if transcript.count > 65536 { transcript = String(transcript.suffix(65536)) }
                     afterRun()
