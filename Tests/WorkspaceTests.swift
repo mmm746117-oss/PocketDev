@@ -17,5 +17,11 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(try commands.run("cat main.txt"), "alpha")
         XCTAssertThrowsError(try commands.run("cd ../../.."))
         XCTAssertThrowsError(try commands.run("unknown"))
+        XCTAssertEqual(try commands.run("cd /"), "")
+        XCTAssertEqual(try commands.run("pwd"), "/")
+        let link = root.appendingPathComponent("outside")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root.deletingLastPathComponent())
+        XCTAssertThrowsError(try commands.run("ls outside"))
+        XCTAssertThrowsError(try WorkspaceFiles.create(root: root, path: "outside/escape.txt"))
     }
 }
