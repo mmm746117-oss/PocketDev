@@ -62,6 +62,9 @@ jobs:
           DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["name"].startswith("iPad")))')
           xcodebuild -skipPackagePluginValidation -project PocketDev.xcodeproj -scheme PocketDev -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO test
       - run: xcodebuild -skipPackagePluginValidation -project PocketDev.xcodeproj -scheme PocketDev -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - name: Package Python binary extensions
+        if: inputs.native_python
+        run: python3 Scripts/package_python_extensions.py build/Build/Products/Release-iphoneos/PocketDev.app
       - run: |
           rm -rf Payload
           mkdir -p Payload
