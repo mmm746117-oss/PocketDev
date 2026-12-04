@@ -1,17 +1,19 @@
 import SwiftUI
 import SwiftTerm
 
-// Output renderer only. Input remains in the command field until a shell backend exists.
+// Line-oriented keyboard input; not a PTY.
 struct TerminalOutput: UIViewRepresentable {
     let transcript: String
+    let onInput: (ArraySlice<UInt8>) -> Void
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> TerminalView {
         let view = TerminalView(frame: .zero)
         view.configureNativeColors()
-        view.isUserInteractionEnabled = false
+        view.terminalDelegate = context.coordinator
         return view
     }
     func updateUIView(_ view: TerminalView, context: Context) {
+        context.coordinator.onInput = onInput
         let previous = context.coordinator.previous
         let next: String
         if transcript.hasPrefix(previous) {
@@ -25,7 +27,20 @@ struct TerminalOutput: UIViewRepresentable {
         view.feed(text: safe.replacingOccurrences(of: "\n", with: "\r\n"))
         context.coordinator.previous = transcript
     }
-    final class Coordinator {
+    final class Coordinator: NSObject, TerminalViewDelegate {
         var previous = ""
+        var onInput: ((ArraySlice<UInt8>) -> Void)?
+        func send(source: TerminalView, data: ArraySlice<UInt8>) { onInput?(data) }
+        func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {}
+        func setTerminalTitle(source: TerminalView, title: String) {}
+        func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+        func scrolled(source: TerminalView, position: Double) {}
+        func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {}
+        func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {}
+        func bell(source: TerminalView) {}
+        func clipboardCopy(source: TerminalView, content: Data) {}
+        func clipboardRead(source: TerminalView) -> Data? { nil }
+        func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
+        func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
     }
 }
