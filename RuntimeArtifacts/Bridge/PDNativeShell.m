@@ -25,12 +25,14 @@ NSString *PDRunNativeCommand(NSString *command, NSURL *root, int *status) {
     }
     ios_switchSession(&session);
     FILE *oldIn = ios_stdin(), *oldOut = ios_stdout(), *oldErr = ios_stderr();
-    if (ios_setMiniRootURL(root) != 0) {
-        close(descriptors[0]); fclose(input); fclose(output);
-        *status = -1;
-        return @"Unable to configure workspace root.";
-    }
     if (![activeRoot isEqual:root]) {
+        BOOL isDirectory = NO;
+        if (![NSFileManager.defaultManager fileExistsAtPath:root.path isDirectory:&isDirectory] ||
+            !isDirectory || ios_setMiniRootURL(root) != 1) {
+            close(descriptors[0]); fclose(input); fclose(output);
+            *status = -1;
+            return @"Unable to configure workspace root.";
+        }
         ios_setDirectoryURL(root);
         activeRoot = [root copy];
     }
