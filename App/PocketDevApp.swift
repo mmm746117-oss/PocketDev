@@ -14,7 +14,7 @@ struct WorkspaceView: View {
     @State private var preview = false
     @State private var showCommands = false
     @AppStorage("advancedEditor") private var advancedEditor = false
-    @State private var commandHeight: CGFloat = 180
+    @State private var commandHeight: CGFloat = 300
     @State private var showCreate = false
     @State private var loaded: URL?
     @State private var original = ""
@@ -59,7 +59,7 @@ struct WorkspaceView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if showCommands {
                 VStack(spacing: 0) {
-                    HStack { Text("Commands").font(.caption); Spacer(); Button("Small") { commandHeight = 150 }; Button("Large") { commandHeight = 380 }; Button("Close") { showCommands = false } }.padding(8)
+                    HStack { Text("Commands").font(.caption); Spacer(); Button("Small") { commandHeight = 200 }; Button("Large") { commandHeight = 380 }; Button("Close") { showCommands = false } }.padding(8)
                     CommandPanel(root: root, selectedScript: loaded == selected ? selected : nil, beforeRun: { save() }, afterRun: { refresh() })
                 }.frame(height: commandHeight).background(.regularMaterial)
             }
