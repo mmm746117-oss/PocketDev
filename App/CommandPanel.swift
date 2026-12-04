@@ -8,6 +8,10 @@ struct CommandPanel: View {
     @State private var useNative = false
     #endif
     @State private var input = ""
+    @State private var history: [String] = []
+    @State private var historyIndex = 0
+    @State private var draft = ""
+    @FocusState private var commandFocused: Bool
     @State private var terminalRenderer = true
     @State private var transcript = "Local utilities — type help. Full shell not installed."
     let beforeRun: () -> Bool
@@ -29,16 +33,28 @@ struct CommandPanel: View {
             if terminalRenderer { TerminalOutput(transcript: transcript) }
             else { ScrollView { Text(transcript).font(.system(.footnote, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) } }
             HStack {
-                TextField("Command", text: $input).font(.system(.body, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never).onSubmit(execute)
+                TextField("Command", text: $input).font(.system(.body, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never).focused($commandFocused).onSubmit(execute)
+                Button { recall(-1) } label: { Image(systemName: "chevron.up") }.disabled(running || historyIndex == 0)
+                Button { recall(1) } label: { Image(systemName: "chevron.down") }.disabled(running || historyIndex >= history.count)
                 Button(running ? "Running…" : "Run", action: execute).disabled(running)
                 Button("Clear") { transcript = "" }
             }
         }.padding().frame(maxHeight: .infinity)
     }
+    private func recall(_ offset: Int) {
+        if historyIndex == history.count { draft = input }
+        historyIndex = max(0, min(history.count, historyIndex + offset))
+        input = historyIndex == history.count ? draft : history[historyIndex]
+        commandFocused = true
+    }
     private func execute() {
         guard !running, !input.isEmpty, beforeRun() else { return }
         running = true
         let line = input
+        if history.last != line { history.append(line) }
+        if history.count > 100 { history.removeFirst(history.count - 100) }
+        historyIndex = history.count
+        draft = ""
         input = ""
         transcript += "\n$ " + line + "\n"
         Task { @MainActor in
