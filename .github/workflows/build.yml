@@ -1,5 +1,7 @@
 name: Build unsigned IPA
 on:
+  push:
+    branches: ['build/ipa']
   workflow_dispatch:
     inputs:
       native_git:
@@ -48,14 +50,14 @@ jobs:
           swift --version
       - run: brew install xcodegen
       - name: Prepare pinned Python runtime
-        if: inputs.native_python || inputs.native_git
+        if: inputs.native_python || (inputs.native_git || github.event_name == 'push')
         run: python3 Scripts/fetch_python.py
       - name: Prepare pinned Git runtime
-        if: inputs.native_git
+        if: (inputs.native_git || github.event_name == 'push')
         run: bash Scripts/build_git_ios.sh
       - name: Generate project
         run: |
-          if [ '${{ inputs.native_git }}' = 'true' ]; then
+          if [ '${{ (inputs.native_git || github.event_name == 'push') }}' = 'true' ]; then
             xcodegen generate --spec project-git.yml
           elif [ '${{ inputs.native_python }}' = 'true' ]; then
             xcodegen generate --spec project-python.yml
@@ -66,13 +68,13 @@ jobs:
           fi
       - run: xcodebuild -version
       - name: Regression tests
-        if: inputs.run_tests && !inputs.native_shell && !inputs.native_python && !inputs.native_git
+        if: inputs.run_tests && !inputs.native_shell && !inputs.native_python && !(inputs.native_git || github.event_name == 'push')
         run: |
           DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["name"].startswith("iPad")))')
           xcodebuild -skipPackagePluginValidation -project PocketDev.xcodeproj -scheme PocketDev -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO test
       - run: xcodebuild -skipPackagePluginValidation -project PocketDev.xcodeproj -scheme PocketDev -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
       - name: Package Python binary extensions
-        if: inputs.native_python || inputs.native_git
+        if: inputs.native_python || (inputs.native_git || github.event_name == 'push')
         run: python3 Scripts/package_python_extensions.py build/Build/Products/Release-iphoneos/PocketDev.app
       - run: |
           rm -rf Payload
@@ -92,7 +94,7 @@ jobs:
           PY
           VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Payload/PocketDev.app/Info.plist)
           FLAVOR=base
-          if [ '${{ inputs.native_git }}' = 'true' ]; then FLAVOR=git; elif [ '${{ inputs.native_python }}' = 'true' ]; then FLAVOR=python; elif [ '${{ inputs.native_shell }}' = 'true' ]; then FLAVOR=shell; fi
+          if [ '${{ (inputs.native_git || github.event_name == 'push') }}' = 'true' ]; then FLAVOR=git; elif [ '${{ inputs.native_python }}' = 'true' ]; then FLAVOR=python; elif [ '${{ inputs.native_shell }}' = 'true' ]; then FLAVOR=shell; fi
           NAME="PocketDev-${VERSION}-build-${GITHUB_RUN_NUMBER}-attempt-${GITHUB_RUN_ATTEMPT}-${FLAVOR}"
           zip -qr "${NAME}.ipa" Payload
           echo "IPA_NAME=${NAME}" >> "$GITHUB_ENV"
