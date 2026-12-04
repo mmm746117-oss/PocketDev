@@ -9,6 +9,7 @@ struct SourceControlView: View {
     @AppStorage("git.author.name") private var author = ""
     @AppStorage("git.author.email") private var email = ""
     @State private var message = ""
+    @State private var branchName = ""
     @State private var output = "Initialize a repository or refresh status."
     @State private var busy = false
     @State private var failed = false
@@ -24,6 +25,15 @@ struct SourceControlView: View {
                     } else {
                         Text("Select a workspace file to stage it.").foregroundStyle(.secondary)
                     }
+                }
+                Section("Changes") {
+                    Button("Unstaged diff") { run(.diff(false)) }.disabled(busy)
+                    Button("Staged diff") { run(.diff(true)) }.disabled(busy)
+                }
+                Section("Branches") {
+                    Button("List branches") { run(.branches) }.disabled(busy)
+                    TextField("New branch name", text: $branchName).autocorrectionDisabled().textInputAutocapitalization(.never)
+                    Button("Create branch") { run(.createBranch(branchName)) }.disabled(busy || branchName.isEmpty)
                 }
                 Section("Commit staged changes") {
                     TextField("Author name", text: $author)
