@@ -7,6 +7,10 @@ struct CommandPanel: View {
     @State private var nativeEngine: NativeShellBackend
     @State private var useNative = false
     #endif
+    #if NATIVE_PYTHON
+    @State private var usePython = false
+    private static let python = PythonWorker()
+    #endif
     @State private var input = ""
     @State private var history: [String] = []
     @State private var historyIndex = 0
@@ -28,6 +32,9 @@ struct CommandPanel: View {
         VStack(alignment: .leading) {
             #if NATIVE_SHELL
             Toggle("Experimental native shell", isOn: $useNative).font(.caption).disabled(running)
+            #endif
+            #if NATIVE_PYTHON
+            Toggle("Python code (noninteractive)", isOn: $usePython).font(.caption).disabled(running)
             #endif
             Toggle("SwiftTerm output", isOn: $terminalRenderer).font(.caption)
             if terminalRenderer { TerminalOutput(transcript: transcript, onInput: terminalInput) }
@@ -71,6 +78,17 @@ struct CommandPanel: View {
         Task { @MainActor in
             defer { running = false }
             do {
+                #if NATIVE_PYTHON
+                if usePython {
+                    if let library = Bundle.main.resourceURL?.appendingPathComponent("python3.13"),
+                       FileManager.default.fileExists(atPath: library.path) {
+                        transcript += await Self.python.execute(source: line, library: library)
+                    } else { transcript += "Python standard library missing." }
+                    if transcript.count > 65536 { transcript = String(transcript.suffix(65536)) }
+                    afterRun()
+                    return
+                }
+                #endif
                 #if NATIVE_SHELL
                 if useNative { transcript += try await nativeEngine.execute(line) }
                 else { transcript += try await engine.execute(line) }
