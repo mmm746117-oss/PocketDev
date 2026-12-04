@@ -88,7 +88,14 @@ enum DiagnosticSuite {
             try require(commit.status == 0, commit.output)
             let empty = await git.run(.commit(name: "Diagnostics", email: "test@example.invalid", message: "Empty"))
             try require(empty.status != 0, "Empty commit accepted")
-            return commit.output
+            let branch = await git.run(.createBranch("diagnostics-branch"))
+            try require(branch.status == 0, branch.output)
+            let branches = await git.run(.branches)
+            try require(branches.status == 0 && branches.output.contains("diagnostics-branch"), branches.output)
+            try "changed\n".write(to: root.appendingPathComponent("src/input.txt"), atomically: true, encoding: .utf8)
+            let diff = await git.run(.diff(false))
+            try require(diff.status == 0 && diff.output.contains("+changed"), diff.output)
+            return commit.output + "\nBranch and diff verified"
         })
         #else
         results.append(skip("Offline Git lifecycle"))
