@@ -40,53 +40,81 @@ struct CommandPanel: View {
     }
     var body: some View {
         VStack(alignment: .leading) {
-            #if NATIVE_SHELL
-            Toggle("Experimental native shell", isOn: $useNative).font(.caption).disabled(running)
-            #endif
-            #if NATIVE_PYTHON
-            HStack {
-                Toggle("Python REPL", isOn: $usePython).font(.caption).disabled(running)
-                if usePython { Button(resetREPL ? "Reset queued" : "Reset REPL") { resetREPL = true }.disabled(running) }
-            }
-            if usePython {
-                if let selectedScript, selectedScript.pathExtension.lowercased() == "py" {
-                    HStack {
-                        Button("Run " + selectedScript.lastPathComponent) { runScript(selectedScript) }.disabled(running)
-                        Button("Options") { showScriptOptions = true }.disabled(running)
+            HStack(spacing: 12) {
+                Menu {
+                    Button("Local utilities") {
+                        #if NATIVE_SHELL
+                        useNative = false
+                        #endif
+                        #if NATIVE_PYTHON
+                        usePython = false
+                        #endif
                     }
-                    .sheet(isPresented: $showScriptOptions) {
-                        NavigationStack {
-                            Form {
-                                Section("Arguments (one per line)") { TextEditor(text: $scriptArguments).frame(minHeight: 80) }
-                                Toggle("Live input", isOn: $liveInput)
-                                if !liveInput { Section("Standard input (provided before execution)") { TextEditor(text: $scriptInput).frame(minHeight: 120) } }
-                            }.navigationTitle("Python run options").toolbar { Button("Done") { showScriptOptions = false } }
-                        }
+                    #if NATIVE_SHELL
+                    Button("Native shell") {
+                        useNative = true
+                        #if NATIVE_PYTHON
+                        usePython = false
+                        #endif
                     }
-                }
-                Button("Python smoke test") {
-                    input = "import sys, math, json, sqlite3, hashlib, zlib; assert math.sqrt(81)==9; assert json.loads(json.dumps([1,2]))==[1,2]; assert sqlite3.connect(':memory:').execute('select 42').fetchone()==(42,); assert zlib.decompress(zlib.compress(b'alpha'))==b'alpha'; print(sys.version); print('PYTHON SMOKE PASS')"
-                    execute()
+                    #endif
+                    #if NATIVE_PYTHON
+                    Button("Python REPL") { usePython = true }
+                    #endif
+                } label: {
+                    Label(runtimeTitle, systemImage: "terminal")
                 }.disabled(running)
-            }
-            #endif
-            Toggle("SwiftTerm output", isOn: $terminalRenderer).font(.caption)
+                #if NATIVE_PYTHON
+                if usePython, let selectedScript, selectedScript.pathExtension.lowercased() == "py" {
+                    Button { runScript(selectedScript) } label: {
+                        Label("Run file", systemImage: "play.fill")
+                    }.disabled(running)
+                    Button("Options") { showScriptOptions = true }.disabled(running)
+                }
+                #endif
+                Spacer(minLength: 0)
+                if running { ProgressView().controlSize(.small) }
+                if canSendInput { Text("Input").foregroundStyle(.secondary) }
+                Menu {
+                    Toggle("SwiftTerm output", isOn: $terminalRenderer)
+                    Button("Clear output") { transcript = "" }
+                    #if NATIVE_PYTHON
+                    if usePython {
+                        Button(resetREPL ? "Reset queued" : "Reset REPL") { resetREPL = true }.disabled(running)
+                        Button("Python smoke test") {
+                            input = "import sys, math, json, sqlite3, hashlib, zlib; assert math.sqrt(81)==9; assert json.loads(json.dumps([1,2]))==[1,2]; assert sqlite3.connect(':memory:').execute('select 42').fetchone()==(42,); assert zlib.decompress(zlib.compress(b'alpha'))==b'alpha'; print(sys.version); print('PYTHON SMOKE PASS')"
+                            execute()
+                        }.disabled(running)
+                    }
+                    #endif
+                } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("Terminal options") }
+            }.font(.caption)
             if terminalRenderer { TerminalOutput(transcript: transcript, onInput: terminalInput) }
             else { ScrollView { Text(transcript).font(.system(.footnote, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) } }
             HStack {
-                TextField("Command or Python input", text: $input).font(.system(.body, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never).focused($commandFocused).onSubmit(execute)
+                TextField(canSendInput ? "Enter response" : "Command", text: $input).font(.system(.body, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never).focused($commandFocused).onSubmit(execute)
                 Button { recall(-1) } label: { Image(systemName: "chevron.up") }.disabled(running || historyIndex == 0)
                 Button { recall(1) } label: { Image(systemName: "chevron.down") }.disabled(running || historyIndex >= history.count)
-                Button(running ? "Send" : "Run", action: execute).disabled(running && !canSendInput)
+                Button(running ? (canSendInput ? "Send" : "Running") : "Run", action: execute).disabled(running && !canSendInput)
                 #if NATIVE_PYTHON
                 if running && usePython {
                     if waitingForInput { Button("EOF") { _ = PDSubmitPythonEOF() } }
                     Button("Stop", role: .destructive) { PDRequestPythonStop() }
                 }
                 #endif
-                Button("Clear") { transcript = "" }
             }
-        }.padding().frame(maxHeight: .infinity)
+        }.padding(8).frame(maxHeight: .infinity)
+        #if NATIVE_PYTHON
+        .sheet(isPresented: $showScriptOptions) {
+            NavigationStack {
+                Form {
+                    Section("Arguments (one per line)") { TextEditor(text: $scriptArguments).frame(minHeight: 80) }
+                    Toggle("Live input", isOn: $liveInput)
+                    if !liveInput { Section("Standard input (provided before execution)") { TextEditor(text: $scriptInput).frame(minHeight: 120) } }
+                }.navigationTitle("Python run options").toolbar { Button("Done") { showScriptOptions = false } }
+            }
+        }
+        #endif
         #if NATIVE_PYTHON
         .onDisappear { if running && usePython { PDRequestPythonStop() } }
         .task(id: running && usePython) {
@@ -100,6 +128,15 @@ struct CommandPanel: View {
             }
         }
         #endif
+    }
+    private var runtimeTitle: String {
+        #if NATIVE_PYTHON
+        if usePython { return "Python REPL" }
+        #endif
+        #if NATIVE_SHELL
+        if useNative { return "Native shell" }
+        #endif
+        return "Local utilities"
     }
     private var canSendInput: Bool {
         #if NATIVE_PYTHON
