@@ -177,3 +177,79 @@ NSString *PDGitCommit(NSURL *root, NSString *name, NSString *email, NSString *me
     git_libgit2_shutdown();
     return result;
 }
+
+static int PDDiffLine(const git_diff_delta *delta, const git_diff_hunk *hunk, const git_diff_line *line, void *payload) {
+    NSMutableData *data = (__bridge NSMutableData *)payload;
+    if (data.length + line->content_len + 1 > 65536) return GIT_EUSER;
+    if (line->origin == '+' || line->origin == '-' || line->origin == ' ') [data appendBytes:&line->origin length:1];
+    [data appendBytes:line->content length:line->content_len];
+    return 0;
+}
+NSString *PDGitDiff(NSURL *root, BOOL staged, int *status) {
+    int rc = git_libgit2_init();
+    if (rc < 0) return PDGitError(rc, status);
+    git_repository *repo = NULL;
+    git_diff *diff = NULL;
+    git_tree *tree = NULL;
+    git_object *head = NULL;
+    rc = PDGitOpen(&repo, root);
+    if (!rc && staged) {
+        rc = git_revparse_single(&head, repo, "HEAD^{tree}");
+        if (rc == GIT_ENOTFOUND || rc == GIT_EUNBORNBRANCH) rc = 0;
+        if (!rc && head) tree = (git_tree *)head;
+        if (!rc) rc = git_diff_tree_to_index(&diff, repo, tree, NULL, NULL);
+    } else if (!rc) rc = git_diff_index_to_workdir(&diff, repo, NULL, NULL);
+    NSMutableData *data = [NSMutableData data];
+    if (!rc) rc = git_diff_print(diff, GIT_DIFF_FORMAT_PATCH, PDDiffLine, (__bridge void *)data);
+    BOOL truncated = rc == GIT_EUSER;
+    NSString *result = nil;
+    if (rc < 0 && !truncated) result = PDGitError(rc, status);
+    else {
+        result = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"Diff contains non-UTF8 content.";
+        if (!result.length) result = @"No changes.";
+        if (truncated) result = [result stringByAppendingString:@"\n[Diff truncated]"];
+        rc = 0;
+    }
+    *status = rc;
+    git_diff_free(diff); git_object_free(head); git_repository_free(repo); git_libgit2_shutdown();
+    return result;
+}
+NSString *PDGitBranches(NSURL *root, int *status) {
+    int rc = git_libgit2_init();
+    if (rc < 0) return PDGitError(rc, status);
+    git_repository *repo = NULL;
+    git_branch_iterator *iterator = NULL;
+    git_reference *ref = NULL;
+    git_branch_t type;
+    NSMutableString *output = [NSMutableString string];
+    rc = PDGitOpen(&repo, root);
+    if (!rc) rc = git_branch_iterator_new(&iterator, repo, GIT_BRANCH_LOCAL);
+    if (!rc) {
+        size_t count = 0;
+        while ((rc = git_branch_next(&ref, &type, iterator)) == 0) {
+            const char *name = NULL;
+            if (!git_branch_name(&name, ref) && name) [output appendFormat:@"%s %s\n", git_branch_is_head(ref) == 1 ? "*" : " ", name];
+            git_reference_free(ref); ref = NULL;
+            if (++count >= 1000) { [output appendString:@"[Branch list truncated]"]; break; }
+        }
+        if (rc == GIT_ITEROVER) rc = 0;
+    }
+    NSString *result = rc < 0 ? PDGitError(rc, status) : (output.length ? output : @"No committed branches yet.");
+    *status = rc;
+    git_reference_free(ref); git_branch_iterator_free(iterator); git_repository_free(repo); git_libgit2_shutdown();
+    return result;
+}
+NSString *PDGitCreateBranch(NSURL *root, NSString *name, int *status) {
+    int rc = git_libgit2_init();
+    if (rc < 0) return PDGitError(rc, status);
+    git_repository *repo = NULL;
+    git_object *head = NULL;
+    git_reference *branch = NULL;
+    rc = PDGitOpen(&repo, root);
+    if (!rc) rc = git_revparse_single(&head, repo, "HEAD^{commit}");
+    if (!rc) rc = git_branch_create(&branch, repo, name.UTF8String, (git_commit *)head, 0);
+    NSString *result = rc < 0 ? PDGitError(rc, status) : @"Branch created.";
+    *status = rc;
+    git_reference_free(branch); git_object_free(head); git_repository_free(repo); git_libgit2_shutdown();
+    return result;
+}
