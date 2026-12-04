@@ -41,9 +41,24 @@ NSString *PDRunPython(NSString *source, NSURL *library, int *status) {
     Py_XINCREF(oldOut); Py_XINCREF(oldErr); Py_INCREF(capture);
     PySys_SetObject("stdout", capture); PySys_SetObject("stderr", capture);
     PyObject *user = PyDict_New();
+    if (user) {
+        PyObject *name = PyUnicode_FromString("__main__");
+        if (name) { PyDict_SetItemString(user, "__name__", name); Py_DECREF(name); }
+    }
     PyObject *result = user ? PyRun_String(source.UTF8String, Py_file_input, user, user) : NULL;
     *status = result ? 0 : 1;
-    if (!result) PyErr_PrintEx(0);
+    if (!result) {
+        // Fetch the exception instead of PyErr_PrintEx, which can exit on SystemExit.
+        PyObject *exception = PyErr_GetRaisedException();
+        if (exception) {
+            PyDict_SetItemString(globals, "_exception", exception);
+            Py_DECREF(exception);
+            PyObject *printed = PyRun_String(
+                "traceback.print_exception(_exception)", Py_file_input, globals, globals);
+            Py_XDECREF(printed);
+        }
+        PyErr_Clear();
+    }
     Py_XDECREF(result); Py_XDECREF(user);
     PySys_SetObject("stdout", oldOut); PySys_SetObject("stderr", oldErr);
     Py_XDECREF(oldOut); Py_XDECREF(oldErr);
