@@ -25,7 +25,7 @@ final class PythonWorker: @unchecked Sendable {
         thread.name = "PocketDev.CPython"
         thread.start()
     }
-    func execute(source: String, library: URL) async -> String {
+    func execute(source: String, library: URL, repl: Bool = false, reset: Bool = false) async -> String {
         await withCheckedContinuation { continuation in
             state.condition.lock()
             guard !state.stopped, state.pending.count < 8 else {
@@ -35,7 +35,7 @@ final class PythonWorker: @unchecked Sendable {
             }
             state.pending.append {
                 var status: Int32 = 0
-                let output = PDRunPython(source, library, &status)
+                let output = PDRunPython(source, library, repl, reset, &status)
                 continuation.resume(returning: status == 0 ? output : output + "\n[exit \(status)]")
             }
             state.condition.signal()
