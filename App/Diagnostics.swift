@@ -95,7 +95,17 @@ enum DiagnosticSuite {
             try "changed\n".write(to: root.appendingPathComponent("src/input.txt"), atomically: true, encoding: .utf8)
             let diff = await git.run(.diff(false))
             try require(diff.status == 0 && diff.output.contains("+changed"), diff.output)
-            return commit.output + "\nBranch and diff verified"
+            let rejected = await git.run(.switchBranch("diagnostics-branch"))
+            try require(rejected.status != 0, "Dirty checkout accepted")
+            let all = await git.run(.stageAll)
+            try require(all.status == 0, all.output)
+            let second = await git.run(.commit(name: "Diagnostics", email: "test@example.invalid", message: "Second"))
+            try require(second.status == 0, second.output)
+            let switched = await git.run(.switchBranch("diagnostics-branch"))
+            try require(switched.status == 0, switched.output)
+            let restored = try String(contentsOf: root.appendingPathComponent("src/input.txt"), encoding: .utf8)
+            try require(restored == "alpha\nbeta\n", restored)
+            return commit.output + "\nBranch, diff, stage all and checkout verified"
         })
         #else
         results.append(skip("Offline Git lifecycle"))
