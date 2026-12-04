@@ -59,8 +59,8 @@ struct WorkspaceView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if showCommands {
                 VStack(spacing: 0) {
-                    HStack { Text("Commands").font(.caption); Spacer(); Button("Small") { commandHeight = 150 }; Button("Large") { commandHeight = 300 }; Button("Close") { showCommands = false } }.padding(8)
-                    CommandPanel(root: root, beforeRun: { save() }, afterRun: { refresh() })
+                    HStack { Text("Commands").font(.caption); Spacer(); Button("Small") { commandHeight = 150 }; Button("Large") { commandHeight = 380 }; Button("Close") { showCommands = false } }.padding(8)
+                    CommandPanel(root: root, selectedScript: loaded == selected ? selected : nil, beforeRun: { save() }, afterRun: { refresh() })
                 }.frame(height: commandHeight).background(.regularMaterial)
             }
         }
