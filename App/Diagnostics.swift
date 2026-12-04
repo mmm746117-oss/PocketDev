@@ -1,0 +1,158 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct DiagnosticResult: Codable, Identifiable {
+    var id = UUID()
+    let name: String
+    let outcome: String
+    let detail: String
+    let milliseconds: Double
+}
+
+struct DiagnosticReport: Codable {
+    let version: String
+    let date: Date
+    let results: [DiagnosticResult]
+}
+
+enum DiagnosticSuite {
+    static func check(_ name: String, _ body: () async throws -> String) async -> DiagnosticResult {
+        let start = Date()
+        do {
+            let detail = try await body()
+            return DiagnosticResult(name: name, outcome: "PASS", detail: detail, milliseconds: Date().timeIntervalSince(start)*1000)
+        } catch {
+            return DiagnosticResult(name: name, outcome: "FAIL", detail: error.localizedDescription, milliseconds: Date().timeIntervalSince(start)*1000)
+        }
+    }
+    static func require(_ condition: Bool, _ detail: String) throws {
+        if !condition { throw NSError(domain: "PocketDev.Diagnostics", code: 1, userInfo: [NSLocalizedDescriptionKey: detail]) }
+    }
+    static func skip(_ name: String) -> DiagnosticResult {
+        DiagnosticResult(name: name, outcome: "SKIP", detail: "Not included in this build", milliseconds: 0)
+    }
+    static func run() async -> [DiagnosticResult] {
+        var results: [DiagnosticResult] = []
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("PocketDev-Diagnostics-"+UUID().uuidString, isDirectory: true).resolvingSymlinksInPath()
+        do { try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true) }
+        catch { return [DiagnosticResult(name: "Temporary workspace", outcome: "FAIL", detail: error.localizedDescription, milliseconds: 0)] }
+        defer { try? FileManager.default.removeItem(at: root) }
+        results.append(await check("Workspace persistence and traversal") {
+            let file = try WorkspaceFiles.create(root: root, path: "src/input.txt")
+            try "alpha\nbeta\n".write(to: file, atomically: true, encoding: .utf8)
+            let actual = try String(contentsOf: file, encoding: .utf8)
+            try require(actual == "alpha\nbeta\n", actual)
+            let rejected = (try? WorkspaceFiles.create(root: root, path: "../escape")) == nil
+            try require(rejected, "Traversal accepted")
+            return "Atomic write, read and traversal rejection"
+        })
+        results.append(await check("Local commands") {
+            let engine = CommandSession(root: root)
+            let actual = try await engine.execute("cat src/input.txt")
+            try require(actual.contains("alpha") && actual.contains("beta"), actual)
+            return actual
+        })
+        #if NATIVE_SHELL
+        results.append(await check("Native shell pipeline") {
+            guard let lease = RuntimeGate.shared.acquire() else { throw NSError(domain: "Runtime busy", code: 1) }
+            defer { RuntimeGate.shared.release(lease) }
+            let engine = NativeShellBackend(root: root)
+            let output = try await engine.execute("cat src/input.txt | grep alpha > result.txt")
+            let actual = try String(contentsOf: root.appendingPathComponent("result.txt"), encoding: .utf8)
+            try require(actual == "alpha\n" && !output.contains("[exit"), output + actual)
+            return actual
+        })
+        #else
+        results.append(skip("Native shell pipeline"))
+        #endif
+        #if NATIVE_PYTHON
+        results.append(await check("CPython arithmetic and imports") {
+            guard let lease = RuntimeGate.shared.acquire() else { throw NSError(domain: "Runtime busy", code: 1) }
+            defer { RuntimeGate.shared.release(lease) }
+            let library = Bundle.main.resourceURL!.appendingPathComponent("python3.13")
+            let actual = await CommandPanel.python.execute(source: "import math\nprint(sum(range(101)), math.isqrt(81))", library: library)
+            try require(actual.contains("5050 9") && !actual.contains("[exit"), actual)
+            return actual
+        })
+        #else
+        results.append(skip("CPython arithmetic and imports"))
+        #endif
+        #if NATIVE_GIT
+        results.append(await check("Offline Git lifecycle") {
+            let git = GitService(root: root)
+            let initResult = await git.run(.initialize)
+            try require(initResult.status == 0, initResult.output)
+            let staged = await git.run(.stage("src/input.txt"))
+            try require(staged.status == 0, staged.output)
+            let commit = await git.run(.commit(name: "Diagnostics", email: "test@example.invalid", message: "Self test"))
+            try require(commit.status == 0, commit.output)
+            let empty = await git.run(.commit(name: "Diagnostics", email: "test@example.invalid", message: "Empty"))
+            try require(empty.status != 0, "Empty commit accepted")
+            return commit.output
+        })
+        #else
+        results.append(skip("Offline Git lifecycle"))
+        #endif
+        return results
+    }
+}
+
+struct DiagnosticDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+    var data: Data
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+}
+
+struct DiagnosticsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var results: [DiagnosticResult] = []
+    @State private var busy = false
+    @State private var exporting = false
+    @State private var document = DiagnosticDocument(data: Data())
+    @State private var error: String?
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Button("Run All Tests") {
+                        busy = true
+                        Task {
+                            results = await DiagnosticSuite.run()
+                            busy = false
+                        }
+                    }.disabled(busy)
+                    if busy { ProgressView("Running native tests…") }
+                    Text("Uses disposable files. Manual UI and interactive input checks are not included.")
+                        .font(.caption)
+                }
+                Section("Results") {
+                    ForEach(results) { result in
+                        VStack(alignment: .leading) {
+                            Text(result.outcome + " — " + result.name).font(.headline)
+                            Text(result.detail).font(.caption.monospaced()).textSelection(.enabled)
+                            Text(String(format: "%.1f ms", result.milliseconds)).font(.caption)
+                        }
+                    }
+                }
+                Button("Export JSON report") {
+                    do {
+                        let encoder = JSONEncoder()
+                        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                        encoder.dateEncodingStrategy = .iso8601
+                        document = DiagnosticDocument(data: try encoder.encode(DiagnosticReport(version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown", date: Date(), results: results)))
+                        exporting = true
+                    } catch { self.error = error.localizedDescription }
+                }.disabled(busy || results.isEmpty)
+                if let error { Text(error).foregroundStyle(.red) }
+            }
+            .navigationTitle("Diagnostics")
+            .toolbar { Button("Done") { dismiss() }.disabled(busy) }
+            .interactiveDismissDisabled(busy)
+            .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: "PocketDev-diagnostics") { result in
+                if case .failure(let failure) = result { error = failure.localizedDescription }
+            }
+        }
+    }
+}
