@@ -34,15 +34,15 @@ struct WorkspaceView: View {
             if let selected {
                 VStack(spacing: 0) {
                     HStack {
-                        Text(selected.lastPathComponent).font(.headline)
+                        Text(selected.lastPathComponent + (source != original ? " •" : "")).font(.headline)
                         Spacer()
                         Button("Save") { _ = save() }.disabled(loaded != selected)
-                        if selected.pathExtension.lowercased() == "html" {
+                        if ["html", "htm"].contains(selected.pathExtension.lowercased()) {
                             Button(preview ? "Editor" : "Preview") { if save() { preview.toggle() } }.disabled(loaded != selected)
                         }
                     }.padding()
                     if preview { WebPreview(file: selected, root: root) }
-                    else if loaded == selected { TextEditor(text: $source).font(.system(.body, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never) }
+                    else if loaded == selected { CodeEditor(text: $source).id(selected) }
                 }
             } else { ContentUnavailableView("Select a file", systemImage: "doc.text") }
         }
