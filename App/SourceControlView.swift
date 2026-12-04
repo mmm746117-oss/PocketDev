@@ -22,6 +22,7 @@ struct SourceControlView: View {
             Form {
                 Section("Repository") {
                     Button("Initialize repository") { run(.initialize) }.disabled(busy)
+                    Button("Unstage all changes") { run(.unstageAll) }.disabled(busy)
                     Button("Stage all changes") { confirmStageAll = true }.disabled(busy)
                     Button("Refresh status") { run(.status) }.disabled(busy)
                     if let selectedPath {
