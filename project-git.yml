@@ -1,0 +1,72 @@
+name: PocketDev
+options:
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  Runestone:
+    url: https://github.com/simonbs/Runestone.git
+    exactVersion: 0.5.2
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm.git
+    exactVersion: 1.99.5
+  NativeRuntime:
+    path: RuntimeArtifacts
+targets:
+  PocketDev:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - path: GitRuntime/Bridge
+      - path: GitRuntime/Prepared/COPYING
+        buildPhase: resources
+      - path: PythonRuntime/Bridge
+      - path: PythonRuntime/Prepared/python3.13
+        type: folder
+        buildPhase: resources
+      - path: RuntimeArtifacts/Bridge
+      - path: RuntimeArtifacts/Resources
+        buildPhase: resources
+    dependencies:
+      - framework: PythonRuntime/Prepared/Python.framework
+        embed: true
+        codeSign: false
+      - package: Runestone
+      - package: SwiftTerm
+      - package: NativeRuntime
+        product: PocketDevRuntimeArtifacts
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pocketdev.workspace
+        SWIFT_OBJC_BRIDGING_HEADER: GitRuntime/Bridge/PocketDevGitBridge.h
+        HEADER_SEARCH_PATHS: '$(inherited) $(SRCROOT)/GitRuntime/Prepared/include'
+        OTHER_LDFLAGS: '$(inherited) $(SRCROOT)/GitRuntime/Prepared/libgit2.a'
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) NATIVE_SHELL NATIVE_PYTHON NATIVE_GIT'
+        PRODUCT_NAME: PocketDev
+        INFOPLIST_KEY_CFBundleDisplayName: PocketDev
+        INFOPLIST_KEY_CFBundleName: PocketDev
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UIFileSharingEnabled: YES
+        INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        TARGETED_DEVICE_FAMILY: "2"
+        MARKETING_VERSION: "0.5.0"
+        CURRENT_PROJECT_VERSION: "5"
+  PocketDevTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: PocketDev
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) NATIVE_SHELL NATIVE_PYTHON NATIVE_GIT'
+schemes:
+  PocketDev:
+    build:
+      targets:
+        PocketDev: all
+    test:
+      targets:
+        - PocketDevTests
