@@ -9,6 +9,7 @@ struct CommandPanel: View {
     #endif
     #if NATIVE_PYTHON
     @State private var usePython = false
+    @State private var resetREPL = false
     @State private var scriptArguments = ""
     @State private var scriptInput = ""
     @State private var liveInput = false
@@ -43,7 +44,10 @@ struct CommandPanel: View {
             Toggle("Experimental native shell", isOn: $useNative).font(.caption).disabled(running)
             #endif
             #if NATIVE_PYTHON
-            Toggle("Python code", isOn: $usePython).font(.caption).disabled(running)
+            HStack {
+                Toggle("Python REPL", isOn: $usePython).font(.caption).disabled(running)
+                if usePython { Button(resetREPL ? "Reset queued" : "Reset REPL") { resetREPL = true }.disabled(running) }
+            }
             if usePython {
                 if let selectedScript, selectedScript.pathExtension.lowercased() == "py" {
                     HStack {
@@ -208,7 +212,9 @@ struct CommandPanel: View {
                 if usePython {
                     if let library = Bundle.main.resourceURL?.appendingPathComponent("python3.13"),
                        FileManager.default.fileExists(atPath: library.path) {
-                        let result = await Self.python.execute(source: line, library: library)
+                        let reset = resetREPL
+                        resetREPL = false
+                        let result = await Self.python.execute(source: line, library: library, repl: true, reset: reset)
                         finishPython(result)
                     } else { transcript += "Python standard library missing." }
                     if transcript.count > 65536 { transcript = String(transcript.suffix(65536)) }
