@@ -167,11 +167,12 @@ struct CommandPanel: View {
                 _pd_sys.argv[:] = _pd_old_argv
                 _pd_sys.stdin = _pd_old_stdin
             """
+            guard let lease = RuntimeGate.shared.acquire() else { transcript += "\nAnother runtime is busy."; return }
             PDResetPythonConsole()
-                running = true
+            running = true
             transcript += "\n$ python " + file.lastPathComponent + "\n"
             Task { @MainActor in
-                defer { running = false }
+                defer { running = false; RuntimeGate.shared.release(lease) }
                 let result = await Self.python.execute(source: wrapped, library: library)
                 finishPython(result)
                 if transcript.count > 65536 { transcript = String(transcript.suffix(65536)) }
@@ -186,9 +187,12 @@ struct CommandPanel: View {
             if PDSubmitPythonInput(input) { transcript += PDDrainPythonOutput() + input + "\n"; input = ""; waitingForInput = false }
             return
         }
-        if usePython && !running { PDResetPythonConsole() }
         #endif
         guard !running, !input.isEmpty, beforeRun() else { return }
+        guard let lease = RuntimeGate.shared.acquire() else { transcript += "\nAnother runtime is busy."; return }
+        #if NATIVE_PYTHON
+        if usePython { PDResetPythonConsole() }
+        #endif
         running = true
         let line = input
         if history.last != line { history.append(line) }
@@ -198,7 +202,7 @@ struct CommandPanel: View {
         input = ""
         transcript += "\n$ " + line + "\n"
         Task { @MainActor in
-            defer { running = false }
+            defer { running = false; RuntimeGate.shared.release(lease) }
             do {
                 #if NATIVE_PYTHON
                 if usePython {
