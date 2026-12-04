@@ -1,3 +1,5 @@
 # PocketDev status — 0.5.0
 2026-12-04
 Added actual Foundation-backed local utilities pwd, ls, cd, cat, mkdir, echo, help, bounded transcript and command panel connected to workspace save/refresh. Interim utility subset, NOT SwiftTerm or ios_system, no pipes, quoting, flags, streaming or interactive stdin. Nested workspace, Runestone bridge and preview retained. No compile/device verification. Next: build manually within allowance, verify pinned editor API, add filesystem and utility tests, integrate SwiftTerm v1.99.5 and curated ios_system v3.0.6 artifacts per v3.0.7 manifest with checksums and licenses; then CPython and libgit2. Grammar integration and preview network isolation pending. Original research still not uploaded. No paid infrastructure.
+
+Architecture decision: user approved best-fit performance-first native hybrid stack; see AGENTS.md. This is a policy update, not new runtime implementation. No benchmarks or build verification yet.
