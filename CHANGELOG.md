@@ -1,4 +1,6 @@
 # Changelog
+## 0.4.0
+Nested workspace paths, recursive explorer, refresh and containment checks. Uncompiled.
 ## 0.3.0
 Runestone bridge and pinned package, line numbers, dirty indicator, HTM preview, updated artifact version. Uncompiled.
 ## 0.2.0
