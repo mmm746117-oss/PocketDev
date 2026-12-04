@@ -2,7 +2,7 @@ import Foundation
 
 final class GitService: @unchecked Sendable {
     enum Operation: Sendable {
-        case diff(Bool), branches, createBranch(String), switchBranch(String), stageAll
+        case diff(Bool), branches, createBranch(String), switchBranch(String), stageAll, unstageAll
         case initialize, status, stage(String), commit(name: String, email: String, message: String)
     }
     struct Result: Sendable {
@@ -26,6 +26,7 @@ final class GitService: @unchecked Sendable {
                 case .branches: output = PDGitBranches(root, &status)
                 case .createBranch(let name): output = PDGitCreateBranch(root, name, &status)
                 case .switchBranch(let name): output = PDGitSwitchBranch(root, name, &status)
+                case .unstageAll: output = PDGitUnstageAll(root, &status)
                 case .stageAll: output = PDGitStageAll(root, &status)
                 case .initialize: output = PDGitInitialize(root, &status)
                 case .status: output = PDGitStatus(root, &status)
