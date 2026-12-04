@@ -12,6 +12,7 @@ struct WorkspaceView: View {
     @State private var name = ""
     @State private var error: String?
     @State private var preview = false
+    @State private var showCommands = false
     @State private var loaded: URL?
     @State private var original = ""
     @Environment(\.scenePhase) private var scenePhase
@@ -24,6 +25,7 @@ struct WorkspaceView: View {
                 }
             }
             .navigationTitle("PocketDev")
+            .toolbar { Button("Commands") { showCommands.toggle() } }
             .safeAreaInset(edge: .bottom) {
                 HStack {
                     TextField("Path, e.g. src/main.py", text: $name).textFieldStyle(.roundedBorder)
@@ -46,6 +48,9 @@ struct WorkspaceView: View {
                     else if loaded == selected { CodeEditor(text: $source).id(selected) }
                 }
             } else { ContentUnavailableView("Select a file", systemImage: "doc.text") }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if showCommands { CommandPanel(root: root, beforeRun: { save() }, afterRun: { refresh() }) }
         }
         .task { refresh() }
         .onChange(of: selected) { old, new in
