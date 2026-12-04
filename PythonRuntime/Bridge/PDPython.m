@@ -5,9 +5,15 @@
 NSString *PDRunPython(NSString *source, NSURL *library, int *status) {
     *status = -1;
     if (!Py_IsInitialized()) {
+        PyPreConfig preconfig;
+        PyPreConfig_InitIsolatedConfig(&preconfig);
+        preconfig.utf8_mode = 1;
+        PyStatus prestatus = Py_PreInitialize(&preconfig);
+        if (PyStatus_Exception(prestatus)) return @"Python preinitialization failed.";
         PyConfig config;
         PyConfig_InitIsolatedConfig(&config);
         config.install_signal_handlers = 0;
+        config.buffered_stdio = 0;
         config.write_bytecode = 0;
         config.site_import = 0;
         config.module_search_paths_set = 1;
