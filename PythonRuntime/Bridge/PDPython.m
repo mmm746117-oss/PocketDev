@@ -96,7 +96,8 @@ static int PDTrace(PyObject *obj, PyFrameObject *frame, int event, PyObject *arg
 }
 
 // Call on a single dedicated interpreter thread. Not yet linked.
-NSString *PDRunPython(NSString *source, NSURL *library, int *status) {
+static PyObject *replNamespace;
+NSString *PDRunPython(NSString *source, NSURL *library, BOOL repl, BOOL reset, int *status) {
     *status = -1;
     if (!Py_IsInitialized()) {
         PyPreConfig preconfig;
@@ -158,13 +159,34 @@ NSString *PDRunPython(NSString *source, NSURL *library, int *status) {
     PyObject *emptyInput = PyRun_String("_LiveInput()", Py_eval_input, globals, globals);
     if (emptyInput) { PySys_SetObject("stdin", emptyInput); Py_DECREF(emptyInput); }
     else PyErr_Clear();
-    PyObject *user = PyDict_New();
+    if (repl && reset) Py_CLEAR(replNamespace);
+    if (repl && !replNamespace) replNamespace = PyDict_New();
+    PyObject *user = repl ? Py_XNewRef(replNamespace) : PyDict_New();
     if (user) {
         PyObject *name = PyUnicode_FromString("__main__");
         if (name) { PyDict_SetItemString(user, "__name__", name); Py_DECREF(name); }
     }
     PyEval_SetTrace(PDTrace, Py_None);
-    PyObject *result = user ? PyRun_String(source.UTF8String, Py_file_input, user, user) : NULL;
+    PyObject *result = NULL;
+    if (user) {
+        if (repl) {
+            PyObject *code = Py_CompileString(source.UTF8String, "<console>", Py_eval_input);
+            if (code) {
+                result = PyEval_EvalCode(code, user, user);
+                Py_DECREF(code);
+                if (result && result != Py_None) {
+                    PyObject *hook = PySys_GetObject("displayhook");
+                    PyObject *shown = hook ? PyObject_CallOneArg(hook, result) : NULL;
+                    Py_DECREF(result);
+                    result = shown;
+                    if (!result && !PyErr_Occurred()) PyErr_SetString(PyExc_RuntimeError, "Missing displayhook");
+                }
+            } else if (PyErr_ExceptionMatches(PyExc_SyntaxError)) {
+                PyErr_Clear();
+                result = PyRun_String(source.UTF8String, Py_file_input, user, user);
+            }
+        } else result = PyRun_String(source.UTF8String, Py_file_input, user, user);
+    }
     PyEval_SetTrace(NULL, NULL);
     atomic_store(&stopRequested, false);
     *status = result ? 0 : 1;
