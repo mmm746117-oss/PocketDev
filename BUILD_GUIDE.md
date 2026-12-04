@@ -1,0 +1,2 @@
+# Build guide
+Open Actions > Build unsigned IPA > Run workflow on main. Check included macOS runner allowance before running; private repository minutes may count against quota. Download the artifact ZIP, extract the IPA. This is unsigned, not directly installable; use compatible signing/sideloading tooling. LiveContainer launch is unverified. Local Mac alternative: install XcodeGen, run xcodegen generate, open PocketDev.xcodeproj. No successful build recorded yet.
