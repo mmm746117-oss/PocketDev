@@ -5,6 +5,7 @@
 // Experimental bridge, not yet linked. Call only on a dedicated serialized worker.
 NSString *PDRunNativeCommand(NSString *command, NSURL *root, int *status) {
     static char session;
+    static NSURL *activeRoot;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ initializeEnvironment(); });
     FILE *input = tmpfile();
@@ -22,9 +23,15 @@ NSString *PDRunNativeCommand(NSString *command, NSURL *root, int *status) {
         *status = -1;
         return @"Unable to configure workspace root.";
     }
-    ios_setDirectoryURL(root);
+    if (![activeRoot isEqual:root]) {
+        ios_setDirectoryURL(root);
+        activeRoot = [root copy];
+    }
     ios_setStreams(input, output, output);
+    bool previousJoin = joinMainThread;
+    joinMainThread = true;
     *status = ios_system(command.UTF8String);
+    joinMainThread = previousJoin;
     fflush(output);
     rewind(output);
     NSMutableData *data = [NSMutableData data];
