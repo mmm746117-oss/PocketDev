@@ -16,12 +16,12 @@ struct WorkspaceView: View {
     @State private var loaded: URL?
     @State private var original = ""
     @Environment(\.scenePhase) private var scenePhase
-    private var root: URL { URL.documentsDirectory.appendingPathComponent("Workspace", isDirectory: true) }
+    private var root: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Workspace", isDirectory: true).resolvingSymlinksInPath().standardizedFileURL }
     var body: some View {
         NavigationSplitView {
             List(selection: Binding(get: { selected }, set: { next in if save() { selected = next } })) {
                 ForEach(files, id: \.self) { file in
-                    Label(String(file.path.dropFirst(root.path.count + 1)), systemImage: "doc.text").tag(file)
+                    Label(relativeName(file), systemImage: "doc.text").tag(file)
                 }
             }
             .navigationTitle("PocketDev")
@@ -50,7 +50,7 @@ struct WorkspaceView: View {
             } else { ContentUnavailableView("Select a file", systemImage: "doc.text") }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if showCommands { CommandPanel(root: root, beforeRun: { save() }, afterRun: { refresh() }) }
+            if showCommands { CommandPanel(root: root, beforeRun: { save() }, afterRun: { refresh() }).frame(height: 180).background(.regularMaterial) }
         }
         .task { refresh() }
         .onChange(of: selected) { old, new in
@@ -72,6 +72,11 @@ struct WorkspaceView: View {
         .alert("Workspace error", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK") { error = nil }
         } message: { Text(error ?? "") }
+    }
+    private func relativeName(_ file: URL) -> String {
+        let base = root.resolvingSymlinksInPath().standardizedFileURL.path + "/"
+        let path = file.resolvingSymlinksInPath().standardizedFileURL.path
+        return path.hasPrefix(base) ? String(path.dropFirst(base.count)) : file.lastPathComponent
     }
     private func selectedReadError(_ failure: Error) { error = failure.localizedDescription }
     private func refresh() {
@@ -96,7 +101,11 @@ struct WorkspaceView: View {
     @discardableResult private func save() -> Bool {
         guard let loaded, source != original else { return true }
         do {
-            guard try WorkspaceFiles.safeFile(root: root, file: loaded), try String(contentsOf: loaded, encoding: .utf8) == original else {
+            guard try WorkspaceFiles.safeFile(root: root, file: loaded) else {
+                error = "Workspace path validation failed: " + relativeName(loaded)
+                return false
+            }
+            guard try String(contentsOf: loaded, encoding: .utf8) == original else {
                 error = "File changed outside PocketDev. Copy your edits before reopening."
                 return false
             }
