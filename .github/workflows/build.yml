@@ -2,6 +2,10 @@ name: Build unsigned IPA
 on:
   workflow_dispatch:
     inputs:
+      native_shell:
+        description: Include experimental ios_system runtime (device build only)
+        type: boolean
+        default: false
       run_tests:
         description: Run simulator regression tests before packaging
         type: boolean
@@ -15,10 +19,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen
-      - run: xcodegen generate
+      - name: Generate project
+        run: |
+          if [ '${{ inputs.native_shell }}' = 'true' ]; then
+            xcodegen generate --spec project-native.yml
+          else
+            xcodegen generate
+          fi
       - run: xcodebuild -version
       - name: Regression tests
-        if: inputs.run_tests
+        if: inputs.run_tests && !inputs.native_shell
         run: |
           DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["name"].startswith("iPad")))')
           xcodebuild -project PocketDev.xcodeproj -scheme PocketDev -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO test
