@@ -15,7 +15,7 @@ struct CommandPanel: View {
     @State private var liveInput = false
     @State private var waitingForInput = false
     @State private var showScriptOptions = false
-    private static let python = PythonWorker()
+    static let python = PythonWorker()
     #endif
     @State private var input = ""
     @State private var history: [String] = []
