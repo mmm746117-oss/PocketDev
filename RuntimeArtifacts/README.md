@@ -1,0 +1,4 @@
+# Embedded runtime staging
+Source: https://github.com/holzschu/ios_system/blob/master/Package.swift
+Pinned release assets: v3.0.7, checksums transcribed from upstream manifest. The v3.0.6 package has a reported stale-artifact issue (#173). This local package is staged only, not linked into the application yet.
+Before activation: verify downloads/checksums, inspect device and simulator slices, public headers, dependent dylibs, command dictionary and per-component licenses; restrict commands to available frameworks; ensure runtime resources and framework embedding; serialize process-global state; use bounded stdout/stderr and EOF stdin; restore streams and session state; verify workspace restrictions and symlink behavior. Mini-root is not an OS security boundary. Do not expose shell to autonomous agents until permission gates exist. Test real pipes/redirection on device. No network or SSH frameworks included in this initial selection.
