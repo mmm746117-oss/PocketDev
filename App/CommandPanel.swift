@@ -94,7 +94,7 @@ struct CommandPanel: View {
             encoder.outputFormatting = [.withoutEscapingSlashes]
             let code = String(decoding: try encoder.encode(source), as: UTF8.self)
             let filename = String(decoding: try encoder.encode(file.path), as: UTF8.self)
-            let wrapped = "__file__ = " + filename + "\\nexec(compile(" + code + ", __file__, 'exec'))"
+            let wrapped = "__file__ = " + filename + "\nexec(compile(" + code + ", __file__, 'exec'))"
             running = true
             transcript += "\n$ python " + file.lastPathComponent + "\n"
             Task { @MainActor in
