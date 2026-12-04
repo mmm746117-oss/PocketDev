@@ -1,5 +1,6 @@
 #import "PDGit.h"
 #include <git2.h>
+#include <git2/sys/errors.h>
 
 static NSString *PDGitError(int code, int *status) {
     *status = code;
