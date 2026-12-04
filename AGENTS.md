@@ -3,3 +3,6 @@ Read PROJECT_STATUS.md before changing code. Preserve the research architecture:
 
 ## Performance-first policy
 Choose the best proven component for each workload, not a single language for everything. Retain SwiftUI/UIKit, Runestone, Tree-sitter, SwiftTerm, ios_system, CPython, libgit2 and WKWebView. Evaluate JavaScriptCore/QuickJS, WAMR, MLX/llama.cpp with Metal and Rust remote workers in later milestones. Introduce Rust/C++ locally only for measured bottlenecks or clear library advantages. Prioritize native ARM64, incremental parsing/indexing, bounded memory, lazy runtime initialization, off-main-thread I/O and execution, and battery-aware concurrency. Benchmark before claiming improvements. Preserve offline operation, zero mandatory paid infrastructure, LiveContainer testing and App Store-compatible architecture where feasible. Do not add dependencies solely for theoretical speed. Verify current build before expanding the stack.
+
+## Engineering gates
+Swift-first modular core; SQLite/FTS5 for local indexing, LSP for code intelligence, mature native libraries for runtimes, Rust for remote worker. Require successful compilation and regression tests before expanding dependencies; device launch and profiling are separate gates.
