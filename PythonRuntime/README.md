@@ -1,0 +1,6 @@
+# Native Python runtime (staging)
+Reference: https://github.com/python/cpython/blob/v3.13.11/iOS/README.rst
+Candidate baseline 3.13.11, not a claim of latest security release. Verify maintained patch version before shipping.
+Use an official-compatible ARM64 iphoneos Python.framework and matching lib directory. Do not compile CPython on every app build. Pin source and binary hashes, retain license and dependency notices. Native extension modules require iOS framework packaging and signing; do not load arbitrary downloaded binaries.
+Bridge is staged outside all app targets. It requires a dedicated persistent interpreter thread, explicit module search paths (including packaged extension support), EOF stdin, safe SystemExit handling, and shared process-state coordination with ios_system before activation. Capture is bounded in characters for normal print, not a sandbox or memory limit. PyErr_PrintEx can terminate on SystemExit; fix before any device execution. No interactive input, cancellation or file execution yet.
+Acceptance: offline initialization, arithmetic, print, repeated runs, traceback, SystemExit without app termination, standard-library imports, script paths, then input and interruption. Preserve existing native-shell IPA.
