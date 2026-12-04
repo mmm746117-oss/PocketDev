@@ -124,3 +124,5 @@ Added NATIVE_GIT-gated SourceControlView sheet, toolbar entry, initialize/status
 Enabled optional native_git workflow input, includes Python and shell, prepares pinned Git and Python, uses project-git.yml, packages Python extensions, skips simulator tests. Added basic .git directory and worktree/gitdir validation; not a security sandbox, nested metadata links/config/alternates and races remain unreviewed. First combined build checkpoint ready for manual CI; dependency security review and compilation pending. No workflow dispatched.
 
 Added Tests/NativeGitTests.swift covering initialization, untracked status, traversal rejection, staging, initial commit, clean status, empty commit rejection and subsequent commit. Test is gated NATIVE_GIT and not executed by current device-only IPA workflow; device test runner or simulator library variant needed. First combined IPA still awaiting build/device results. No CI triggered.
+
+Build #18 (47432221513) failed Xcode exit 65: PDGit.m lines 19 and 31 undeclared git_error_set_str. Added explicit git2/sys/errors.h include. Native dependency preparation reached app compilation. Fix not yet rebuilt; no CI triggered.
