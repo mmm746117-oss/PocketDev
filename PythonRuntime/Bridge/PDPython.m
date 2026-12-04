@@ -1,0 +1,55 @@
+#import "PDPython.h"
+#include <Python/Python.h>
+
+// Call on a single dedicated interpreter thread. Not yet linked.
+NSString *PDRunPython(NSString *source, NSURL *library, int *status) {
+    *status = -1;
+    if (!Py_IsInitialized()) {
+        PyConfig config;
+        PyConfig_InitIsolatedConfig(&config);
+        config.install_signal_handlers = 0;
+        config.write_bytecode = 0;
+        config.site_import = 0;
+        config.module_search_paths_set = 1;
+        wchar_t *path = Py_DecodeLocale(library.path.fileSystemRepresentation, NULL);
+        if (!path) { PyConfig_Clear(&config); return @"Invalid Python library path."; }
+        PyStatus result = PyWideStringList_Append(&config.module_search_paths, path);
+        PyMem_RawFree(path);
+        if (!PyStatus_Exception(result)) result = Py_InitializeFromConfig(&config);
+        NSString *error = PyStatus_Exception(result) ? [NSString stringWithUTF8String:result.err_msg ?: "Python initialization failed"] : nil;
+        PyConfig_Clear(&config);
+        if (error) return error;
+    }
+    PyObject *globals = PyDict_New();
+    if (!globals) { PyErr_Clear(); return @"Cannot allocate Python namespace."; }
+    const char *setup =
+        "import sys, traceback\n"
+        "class _Capture:\n"
+        " def __init__(self): self.parts=[]; self.size=0; self.truncated=False\n"
+        " def write(self, s):\n"
+        "  n=len(s); keep=min(n,65536-self.size)\n"
+        "  if keep: self.parts.append(s[:keep]); self.size+=keep\n"
+        "  if keep<n: self.truncated=True\n"
+        "  return n\n"
+        " def flush(self): pass\n"
+        "_capture=_Capture()\n";
+    PyObject *prepared = PyRun_String(setup, Py_file_input, globals, globals);
+    if (!prepared) { PyErr_Clear(); Py_DECREF(globals); return @"Python capture initialization failed."; }
+    Py_DECREF(prepared);
+    PyObject *capture = PyDict_GetItemString(globals, "_capture");
+    PyObject *oldOut = PySys_GetObject("stdout"), *oldErr = PySys_GetObject("stderr");
+    Py_XINCREF(oldOut); Py_XINCREF(oldErr); Py_INCREF(capture);
+    PySys_SetObject("stdout", capture); PySys_SetObject("stderr", capture);
+    PyObject *user = PyDict_New();
+    PyObject *result = user ? PyRun_String(source.UTF8String, Py_file_input, user, user) : NULL;
+    *status = result ? 0 : 1;
+    if (!result) PyErr_PrintEx(0);
+    Py_XDECREF(result); Py_XDECREF(user);
+    PySys_SetObject("stdout", oldOut); PySys_SetObject("stderr", oldErr);
+    Py_XDECREF(oldOut); Py_XDECREF(oldErr);
+    PyObject *joined = PyRun_String("''.join(_capture.parts) + ('\\n[output truncated]' if _capture.truncated else '')", Py_eval_input, globals, globals);
+    const char *utf8 = joined ? PyUnicode_AsUTF8(joined) : NULL;
+    NSString *output = utf8 ? [NSString stringWithUTF8String:utf8] : @"Python output unavailable.";
+    Py_XDECREF(joined); Py_DECREF(capture); Py_DECREF(globals); PyErr_Clear();
+    return output;
+}
