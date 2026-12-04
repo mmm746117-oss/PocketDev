@@ -48,7 +48,22 @@ with tempfile.TemporaryDirectory() as tmp:
     shutil.copytree(framework, a.output / "Python.framework", symlinks=True)
     if common.is_dir():
         shutil.copytree(common, a.output / "python3.13", symlinks=True)
-    shutil.copytree(lib, a.output / "python3.13", symlinks=True, dirs_exist_ok=True)
+    if lib.is_dir():
+        shutil.copytree(lib, a.output / "python3.13", symlinks=True, dirs_exist_ok=True)
+    else:
+        print("No device-specific library at", lib.relative_to(root))
+        print("Device entries:", sorted(p.name for p in device.iterdir()))
+        # Some support releases place platform-specific modules in platform-config.
+        candidates = [p for p in device.rglob("lib-dynload") if p.is_dir() and not p.is_symlink()]
+        print("Device extension directories:", [str(p.relative_to(root)) for p in candidates])
+        if len(candidates) == 1:
+            shutil.copytree(candidates[0], a.output / "python3.13" / "lib-dynload", dirs_exist_ok=True)
+    prepared = a.output / "python3.13"
+    if not (prepared / "encodings" / "__init__.py").is_file():
+        raise SystemExit("Prepared standard library incomplete")
+    if not list((prepared / "lib-dynload").rglob("*.so")):
+        print("XCFramework directories:", [str(p.relative_to(xc)) for p in xc.rglob("*") if p.is_dir() and len(p.relative_to(xc).parts) <= 3])
+        raise SystemExit("No device extension binaries found; inspect archive layout")
     versions = xc.parent / "VERSIONS"
     if versions.is_file():
         shutil.copy2(versions, a.output / "VERSIONS")
