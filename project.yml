@@ -23,3 +23,20 @@ targets:
         TARGETED_DEVICE_FAMILY: "2"
         MARKETING_VERSION: "0.5.0"
         CURRENT_PROJECT_VERSION: "5"
+  PocketDevTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: PocketDev
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  PocketDev:
+    build:
+      targets:
+        PocketDev: all
+    test:
+      targets:
+        - PocketDevTests
