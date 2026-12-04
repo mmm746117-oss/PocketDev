@@ -1,0 +1,3 @@
+# PocketDev status — 0.1.0 foundation
+2026-12-04
+Initial native SwiftUI workspace source and XcodeGen manifest. Basic flat file creation, editing, explicit save and WKWebView preview. Temporary TextEditor, not Runestone yet. No terminal, Python, Git or agent implemented. No build or device verification. Preview network isolation and safe handling of non-text files must be implemented before release. Next: fix document lifecycle and read failure protection, add tests, integrate Runestone, establish manual unsigned IPA CI within free allowance, then SwiftTerm/ios_system, CPython and libgit2. Preserve original research as reference. No paid infrastructure.
