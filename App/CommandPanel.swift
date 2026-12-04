@@ -1,14 +1,15 @@
 import SwiftUI
 
 struct CommandPanel: View {
-    @State private var engine: LocalCommands
+    @State private var engine: CommandSession
+    @State private var running = false
     @State private var input = ""
     @State private var terminalRenderer = true
     @State private var transcript = "Local utilities — type help. Full shell not installed."
     let beforeRun: () -> Bool
     let afterRun: () -> Void
     init(root: URL, beforeRun: @escaping () -> Bool, afterRun: @escaping () -> Void) {
-        _engine = State(initialValue: LocalCommands(root: root))
+        _engine = State(initialValue: CommandSession(root: root))
         self.beforeRun = beforeRun
         self.afterRun = afterRun
     }
@@ -19,19 +20,23 @@ struct CommandPanel: View {
             else { ScrollView { Text(transcript).font(.system(.footnote, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) } }
             HStack {
                 TextField("Command", text: $input).font(.system(.body, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never).onSubmit(execute)
-                Button("Run", action: execute)
+                Button(running ? "Running…" : "Run", action: execute).disabled(running)
                 Button("Clear") { transcript = "" }
             }
         }.padding().frame(maxHeight: .infinity)
     }
     private func execute() {
-        guard !input.isEmpty, beforeRun() else { return }
+        guard !running, !input.isEmpty, beforeRun() else { return }
+        running = true
         let line = input
         input = ""
         transcript += "\n$ " + line + "\n"
-        do { transcript += try engine.run(line) }
-        catch { transcript += error.localizedDescription }
-        if transcript.count > 65536 { transcript = String(transcript.suffix(65536)) }
-        afterRun()
+        Task { @MainActor in
+            defer { running = false }
+            do { transcript += try await engine.execute(line) }
+            catch { transcript += error.localizedDescription }
+            if transcript.count > 65536 { transcript = String(transcript.suffix(65536)) }
+            afterRun()
+        }
     }
 }
