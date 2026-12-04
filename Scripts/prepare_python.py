@@ -23,7 +23,9 @@ with tempfile.TemporaryDirectory() as tmp:
     root = pathlib.Path(tmp)
     with tarfile.open(a.archive, "r:gz") as tar:
         tar.extractall(root, filter="data")
-    frameworks = list(root.rglob("Python.xcframework"))
+    frameworks = [p for p in root.rglob("Python.xcframework") if p.is_dir() and not p.is_symlink() and (p / "Info.plist").is_file()]
+    print("Archive top-level entries:", sorted(p.name for p in root.iterdir()), flush=True)
+    print("Physical XCFramework candidates:", [str(p.relative_to(root)) for p in frameworks], flush=True)
     if len(frameworks) != 1:
         raise SystemExit("Expected exactly one Python.xcframework")
     xc = frameworks[0]
@@ -36,14 +38,17 @@ with tempfile.TemporaryDirectory() as tmp:
         raise SystemExit("Expected exactly one ARM64 iOS device slice")
     device = xc / slices[0]["LibraryIdentifier"]
     lib = device / "lib" / "python3.13"
-    if not (lib / "encodings" / "__init__.py").is_file():
+    common = xc / "lib" / "python3.13"
+    if not ((lib / "encodings" / "__init__.py").is_file() or (common / "encodings" / "__init__.py").is_file()):
         raise SystemExit("Missing Python 3.13 standard library")
     framework = device / slices[0]["LibraryPath"]
     if not (framework / "Headers" / "Python.h").is_file():
         raise SystemExit("Missing Python C API header")
     a.output.mkdir(parents=True)
     shutil.copytree(framework, a.output / "Python.framework", symlinks=True)
-    shutil.copytree(lib, a.output / "python3.13", symlinks=True)
+    if common.is_dir():
+        shutil.copytree(common, a.output / "python3.13", symlinks=True)
+    shutil.copytree(lib, a.output / "python3.13", symlinks=True, dirs_exist_ok=True)
     versions = xc.parent / "VERSIONS"
     if versions.is_file():
         shutil.copy2(versions, a.output / "VERSIONS")
