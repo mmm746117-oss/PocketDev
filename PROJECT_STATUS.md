@@ -7,3 +7,5 @@ Architecture decision: user approved best-fit performance-first native hybrid st
 Build stabilization: added XCTest regression target and manual CI simulator test option (default true). Tests cover nested creation, duplicate and traversal rejection, actual command reads and unsupported commands. No tests executed yet. Connector cannot dispatch a new workflow; user must run Actions manually. Version remains 0.5.0 until build evidence. Next: inspect CI logs and fix failures before adding terminal dependencies.
 
 Stabilization follow-up: command paths now resolve component by component with containment checks, reject traversal above root, and test root navigation and external symlink rejection. Tests authored but not executed. No new version or dependencies. Manual Actions run remains required for iOS compilation.
+
+User reports successful build of v0.5.0. CI logs and regression test results not independently verified; exact run and run_tests setting unknown. Device launch and performance baseline remain pending. Next: validate installed IPA, workspace persistence, editor, native commands and offline preview before full terminal integration.
