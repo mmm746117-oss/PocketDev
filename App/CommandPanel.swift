@@ -9,6 +9,9 @@ struct CommandPanel: View {
     #endif
     #if NATIVE_PYTHON
     @State private var usePython = false
+    @State private var scriptArguments = ""
+    @State private var scriptInput = ""
+    @State private var showScriptOptions = false
     private static let python = PythonWorker()
     #endif
     @State private var input = ""
@@ -41,7 +44,18 @@ struct CommandPanel: View {
             Toggle("Python code (noninteractive)", isOn: $usePython).font(.caption).disabled(running)
             if usePython {
                 if let selectedScript, selectedScript.pathExtension.lowercased() == "py" {
-                    Button("Run " + selectedScript.lastPathComponent) { runScript(selectedScript) }.disabled(running)
+                    HStack {
+                        Button("Run " + selectedScript.lastPathComponent) { runScript(selectedScript) }.disabled(running)
+                        Button("Options") { showScriptOptions = true }.disabled(running)
+                    }
+                    .sheet(isPresented: $showScriptOptions) {
+                        NavigationStack {
+                            Form {
+                                Section("Arguments (one per line)") { TextEditor(text: $scriptArguments).frame(minHeight: 80) }
+                                Section("Standard input (provided before execution)") { TextEditor(text: $scriptInput).frame(minHeight: 120) }
+                            }.navigationTitle("Python run options").toolbar { Button("Done") { showScriptOptions = false } }
+                        }
+                    }
                 }
                 Button("Python smoke test") {
                     input = "import sys, math, json, sqlite3, hashlib, zlib; assert math.sqrt(81)==9; assert json.loads(json.dumps([1,2]))==[1,2]; assert sqlite3.connect(':memory:').execute('select 42').fetchone()==(42,); assert zlib.decompress(zlib.compress(b'alpha'))==b'alpha'; print(sys.version); print('PYTHON SMOKE PASS')"
@@ -94,20 +108,28 @@ struct CommandPanel: View {
             encoder.outputFormatting = [.withoutEscapingSlashes]
             let code = String(decoding: try encoder.encode(source), as: UTF8.self)
             let filename = String(decoding: try encoder.encode(file.path), as: UTF8.self)
+            let arguments = scriptArguments.isEmpty ? [] : scriptArguments.components(separatedBy: "\n")
+            guard scriptArguments.utf8.count + scriptInput.utf8.count <= 65536 else { transcript += "\nRun options exceed 64 KiB."; return }
+            let args = String(decoding: try encoder.encode(arguments), as: UTF8.self)
+            let stdin = String(decoding: try encoder.encode(scriptInput), as: UTF8.self)
             let wrapped = """
             import sys as _pd_sys
             import os as _pd_os
+            import io as _pd_io
+            _pd_old_stdin = _pd_sys.stdin
             _pd_file = \(filename)
             _pd_old_path = _pd_sys.path[:]
             _pd_old_argv = _pd_sys.argv[:]
             try:
                 _pd_sys.path.insert(0, _pd_os.path.dirname(_pd_file))
-                _pd_sys.argv = [_pd_file]
+                _pd_sys.argv = [_pd_file] + \(args)
+                _pd_sys.stdin = _pd_io.StringIO(\(stdin))
                 _pd_namespace = {'__name__': '__main__', '__file__': _pd_file, '__package__': None}
                 exec(compile(\(code), _pd_file, 'exec'), _pd_namespace)
             finally:
                 _pd_sys.path[:] = _pd_old_path
                 _pd_sys.argv[:] = _pd_old_argv
+                _pd_sys.stdin = _pd_old_stdin
             """
             running = true
             transcript += "\n$ python " + file.lastPathComponent + "\n"
