@@ -19,7 +19,7 @@ struct CommandPanel: View {
                 Button("Run", action: execute)
                 Button("Clear") { transcript = "" }
             }
-        }.padding().frame(height: 200)
+        }.padding().frame(maxHeight: .infinity)
     }
     private func execute() {
         guard !input.isEmpty, beforeRun() else { return }
