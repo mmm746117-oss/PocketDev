@@ -19,11 +19,13 @@ NSString *PDRunPython(NSString *source, NSURL *library, int *status) {
         NSString *error = PyStatus_Exception(result) ? [NSString stringWithUTF8String:result.err_msg ?: "Python initialization failed"] : nil;
         PyConfig_Clear(&config);
         if (error) return error;
+        PyEval_SaveThread();
     }
+    PyGILState_STATE gil = PyGILState_Ensure();
     PyObject *globals = PyDict_New();
-    if (!globals) { PyErr_Clear(); return @"Cannot allocate Python namespace."; }
+    if (!globals) { PyErr_Clear(); PyGILState_Release(gil); return @"Cannot allocate Python namespace."; }
     const char *setup =
-        "import sys, traceback\n"
+        "import sys, traceback, io\n"
         "class _Capture:\n"
         " def __init__(self): self.parts=[]; self.size=0; self.truncated=False\n"
         " def write(self, s):\n"
@@ -34,12 +36,17 @@ NSString *PDRunPython(NSString *source, NSURL *library, int *status) {
         " def flush(self): pass\n"
         "_capture=_Capture()\n";
     PyObject *prepared = PyRun_String(setup, Py_file_input, globals, globals);
-    if (!prepared) { PyErr_Clear(); Py_DECREF(globals); return @"Python capture initialization failed."; }
+    if (!prepared) { PyErr_Clear(); Py_DECREF(globals); PyGILState_Release(gil); return @"Python capture initialization failed."; }
     Py_DECREF(prepared);
     PyObject *capture = PyDict_GetItemString(globals, "_capture");
     PyObject *oldOut = PySys_GetObject("stdout"), *oldErr = PySys_GetObject("stderr");
     Py_XINCREF(oldOut); Py_XINCREF(oldErr); Py_INCREF(capture);
     PySys_SetObject("stdout", capture); PySys_SetObject("stderr", capture);
+    PyObject *oldInput = PySys_GetObject("stdin");
+    Py_XINCREF(oldInput);
+    PyObject *emptyInput = PyRun_String("io.StringIO('')", Py_eval_input, globals, globals);
+    if (emptyInput) { PySys_SetObject("stdin", emptyInput); Py_DECREF(emptyInput); }
+    else PyErr_Clear();
     PyObject *user = PyDict_New();
     if (user) {
         PyObject *name = PyUnicode_FromString("__main__");
@@ -60,11 +67,13 @@ NSString *PDRunPython(NSString *source, NSURL *library, int *status) {
         PyErr_Clear();
     }
     Py_XDECREF(result); Py_XDECREF(user);
+    PySys_SetObject("stdin", oldInput); Py_XDECREF(oldInput);
     PySys_SetObject("stdout", oldOut); PySys_SetObject("stderr", oldErr);
     Py_XDECREF(oldOut); Py_XDECREF(oldErr);
     PyObject *joined = PyRun_String("''.join(_capture.parts) + ('\\n[output truncated]' if _capture.truncated else '')", Py_eval_input, globals, globals);
     const char *utf8 = joined ? PyUnicode_AsUTF8(joined) : NULL;
     NSString *output = utf8 ? [NSString stringWithUTF8String:utf8] : @"Python output unavailable.";
     Py_XDECREF(joined); Py_DECREF(capture); Py_DECREF(globals); PyErr_Clear();
+    PyGILState_Release(gil);
     return output;
 }
