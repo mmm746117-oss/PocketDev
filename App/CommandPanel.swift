@@ -13,7 +13,6 @@ struct CommandPanel: View {
     @State private var scriptInput = ""
     @State private var liveInput = false
     @State private var waitingForInput = false
-    @State private var streamedCount = 0
     @State private var showScriptOptions = false
     private static let python = PythonWorker()
     #endif
@@ -76,17 +75,20 @@ struct CommandPanel: View {
                 Button { recall(1) } label: { Image(systemName: "chevron.down") }.disabled(running || historyIndex >= history.count)
                 Button(running ? "Send" : "Run", action: execute).disabled(running && !canSendInput)
                 #if NATIVE_PYTHON
-                if running && usePython { Button("Stop", role: .destructive) { PDRequestPythonStop() } }
+                if running && usePython {
+                    if waitingForInput { Button("EOF") { _ = PDSubmitPythonEOF() } }
+                    Button("Stop", role: .destructive) { PDRequestPythonStop() }
+                }
                 #endif
                 Button("Clear") { transcript = "" }
             }
         }.padding().frame(maxHeight: .infinity)
         #if NATIVE_PYTHON
+        .onDisappear { if running && usePython { PDRequestPythonStop() } }
         .task(id: running && usePython) {
             guard running && usePython else { return }
             while !Task.isCancelled {
                 let chunk = PDDrainPythonOutput()
-                streamedCount += chunk.count
                 transcript += chunk
                 if transcript.count > 65536 { transcript = String(transcript.suffix(65536)) }
                 waitingForInput = PDPythonWaitingForInput()
@@ -124,10 +126,8 @@ struct CommandPanel: View {
     }
     #if NATIVE_PYTHON
     private func finishPython(_ result: String) {
-        _ = PDDrainPythonOutput()
-        transcript += String(result.dropFirst(min(streamedCount, result.count)))
+        transcript += PDDrainPythonOutput() + result
         waitingForInput = false
-        streamedCount = 0
     }
     private func runScript(_ file: URL) {
         guard !running, beforeRun() else { return }
@@ -167,9 +167,8 @@ struct CommandPanel: View {
                 _pd_sys.argv[:] = _pd_old_argv
                 _pd_sys.stdin = _pd_old_stdin
             """
-            _ = PDDrainPythonOutput()
-            streamedCount = 0
-            running = true
+            PDResetPythonConsole()
+                running = true
             transcript += "\n$ python " + file.lastPathComponent + "\n"
             Task { @MainActor in
                 defer { running = false }
@@ -184,10 +183,10 @@ struct CommandPanel: View {
     private func execute() {
         #if NATIVE_PYTHON
         if running && usePython {
-            if PDSubmitPythonInput(input) { transcript += input + "\n"; input = ""; waitingForInput = false }
+            if PDSubmitPythonInput(input) { transcript += PDDrainPythonOutput() + input + "\n"; input = ""; waitingForInput = false }
             return
         }
-        if usePython && !running { _ = PDDrainPythonOutput(); streamedCount = 0 }
+        if usePython && !running { PDResetPythonConsole() }
         #endif
         guard !running, !input.isEmpty, beforeRun() else { return }
         running = true
