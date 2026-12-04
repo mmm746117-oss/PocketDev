@@ -1,0 +1,34 @@
+import Foundation
+
+final class GitService: @unchecked Sendable {
+    enum Operation: Sendable {
+        case initialize, status, stage(String), commit(name: String, email: String, message: String)
+    }
+    struct Result: Sendable {
+        let output: String
+        let status: Int32
+    }
+    private static let queue = DispatchQueue(label: "PocketDev.Git", qos: .userInitiated)
+    private let root: URL
+    init(root: URL) { self.root = root.resolvingSymlinksInPath().standardizedFileURL }
+    func run(_ operation: Operation) async -> Result {
+        guard !Task.isCancelled, let lease = RuntimeGate.shared.acquire() else {
+            return Result(output: "Another runtime is busy or operation cancelled.", status: -1)
+        }
+        defer { RuntimeGate.shared.release(lease) }
+        return await withCheckedContinuation { continuation in
+            Self.queue.async { [root] in
+                var status: Int32 = 0
+                let output: String
+                switch operation {
+                case .initialize: output = PDGitInitialize(root, &status)
+                case .status: output = PDGitStatus(root, &status)
+                case .stage(let path): output = PDGitStage(root, path, &status)
+                case .commit(let name, let email, let message):
+                    output = PDGitCommit(root, name, email, message, &status)
+                }
+                continuation.resume(returning: Result(output: output, status: status))
+            }
+        }
+    }
+}
