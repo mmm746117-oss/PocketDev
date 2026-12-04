@@ -3,7 +3,72 @@
 #include <stdatomic.h>
 
 static atomic_bool stopRequested = false;
-void PDRequestPythonStop(void) { atomic_store(&stopRequested, true); }
+static NSCondition *consoleLock;
+static NSMutableString *consoleOutput;
+static NSString *consoleInput;
+static BOOL waitingForInput;
+static void PDInitConsole(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        consoleLock = [NSCondition new];
+        consoleOutput = [NSMutableString new];
+    });
+}
+void PDRequestPythonStop(void) {
+    PDInitConsole();
+    [consoleLock lock];
+    atomic_store(&stopRequested, true);
+    [consoleLock broadcast];
+    [consoleLock unlock];
+}
+BOOL PDPythonWaitingForInput(void) {
+    PDInitConsole(); [consoleLock lock];
+    BOOL value = waitingForInput && !consoleInput;
+    [consoleLock unlock]; return value;
+}
+BOOL PDSubmitPythonInput(NSString *line) {
+    PDInitConsole(); [consoleLock lock];
+    BOOL accepted = waitingForInput && !consoleInput && line.length <= 8192;
+    if (accepted) { consoleInput = [line stringByAppendingString:@"\n"]; [consoleLock signal]; }
+    [consoleLock unlock]; return accepted;
+}
+NSString *PDDrainPythonOutput(void) {
+    PDInitConsole(); [consoleLock lock];
+    NSString *value = [consoleOutput copy]; [consoleOutput setString:@""];
+    [consoleLock unlock]; return value;
+}
+static PyObject *PDWrite(PyObject *self, PyObject *arg) {
+    Py_ssize_t size;
+    const char *bytes = PyUnicode_AsUTF8AndSize(arg, &size);
+    if (!bytes) return NULL;
+    @autoreleasepool {
+        NSString *value = [[NSString alloc] initWithBytes:bytes length:size encoding:NSUTF8StringEncoding];
+        PDInitConsole(); [consoleLock lock];
+        if (value && consoleOutput.length < 65536) {
+            NSUInteger keep = MIN(value.length, 65536 - consoleOutput.length);
+            [consoleOutput appendString:[value substringToIndex:keep]];
+        }
+        [consoleLock unlock];
+    }
+    Py_RETURN_NONE;
+}
+static PyObject *PDRead(PyObject *self, PyObject *unused) {
+    PDInitConsole();
+    NSString *line = nil;
+    BOOL stopped;
+    Py_BEGIN_ALLOW_THREADS
+    [consoleLock lock]; waitingForInput = YES;
+    while (!consoleInput && !atomic_load(&stopRequested)) [consoleLock wait];
+    stopped = atomic_load(&stopRequested);
+    line = consoleInput; consoleInput = nil; waitingForInput = NO;
+    [consoleLock unlock];
+    Py_END_ALLOW_THREADS
+    if (stopped) { atomic_store(&stopRequested, false); PyErr_SetNone(PyExc_KeyboardInterrupt); return NULL; }
+    NSData *data = [line dataUsingEncoding:NSUTF8StringEncoding];
+    return PyUnicode_DecodeUTF8(data.bytes, data.length, "strict");
+}
+static PyMethodDef writeMethod = {"_pd_write", PDWrite, METH_O, NULL};
+static PyMethodDef readMethod = {"_pd_read", PDRead, METH_NOARGS, NULL};
 static int PDTrace(PyObject *obj, PyFrameObject *frame, int event, PyObject *arg) {
     if (atomic_exchange(&stopRequested, false)) {
         PyErr_SetNone(PyExc_KeyboardInterrupt);
@@ -49,16 +114,24 @@ NSString *PDRunPython(NSString *source, NSURL *library, int *status) {
     PyGILState_STATE gil = PyGILState_Ensure();
     PyObject *globals = PyDict_New();
     if (!globals) { PyErr_Clear(); PyGILState_Release(gil); return @"Cannot allocate Python namespace."; }
+    PyObject *writer = PyCFunction_New(&writeMethod, NULL);
+    PyObject *reader = PyCFunction_New(&readMethod, NULL);
+    if (!writer || !reader) { Py_XDECREF(writer); Py_XDECREF(reader); Py_DECREF(globals); PyErr_Clear(); PyGILState_Release(gil); return @"Console initialization failed."; }
+    PyDict_SetItemString(globals, "_pd_write", writer); Py_DECREF(writer);
+    PyDict_SetItemString(globals, "_pd_read", reader); Py_DECREF(reader);
     const char *setup =
         "import sys, traceback, io\n"
         "class _Capture:\n"
         " def __init__(self): self.parts=[]; self.size=0; self.truncated=False\n"
         " def write(self, s):\n"
         "  n=len(s); keep=min(n,65536-self.size)\n"
-        "  if keep: self.parts.append(s[:keep]); self.size+=keep\n"
+        "  if keep: self.parts.append(s[:keep]); self.size+=keep; _pd_write(s[:keep])\n"
         "  if keep<n: self.truncated=True\n"
         "  return n\n"
         " def flush(self): pass\n"
+        "class _LiveInput:\n"
+        " def readline(self, size=-1): return _pd_read()\n"
+        " def isatty(self): return False\n"
         "_capture=_Capture()\n";
     PyObject *prepared = PyRun_String(setup, Py_file_input, globals, globals);
     if (!prepared) { PyErr_Clear(); Py_DECREF(globals); PyGILState_Release(gil); return @"Python capture initialization failed."; }
@@ -69,7 +142,7 @@ NSString *PDRunPython(NSString *source, NSURL *library, int *status) {
     PySys_SetObject("stdout", capture); PySys_SetObject("stderr", capture);
     PyObject *oldInput = PySys_GetObject("stdin");
     Py_XINCREF(oldInput);
-    PyObject *emptyInput = PyRun_String("io.StringIO('')", Py_eval_input, globals, globals);
+    PyObject *emptyInput = PyRun_String("_LiveInput()", Py_eval_input, globals, globals);
     if (emptyInput) { PySys_SetObject("stdin", emptyInput); Py_DECREF(emptyInput); }
     else PyErr_Clear();
     PyObject *user = PyDict_New();
