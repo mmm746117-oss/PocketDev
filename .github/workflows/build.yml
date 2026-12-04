@@ -24,11 +24,24 @@ jobs:
           xcodebuild -project PocketDev.xcodeproj -scheme PocketDev -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO test
       - run: xcodebuild -project PocketDev.xcodeproj -scheme PocketDev -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
       - run: |
+          rm -rf Payload
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/PocketDev.app Payload/
-          zip -qr PocketDev-0.5.0-unsigned.ipa Payload
+          python3 - <<'PY'
+          import plistlib
+          from pathlib import Path
+          app = Path("Payload/PocketDev.app")
+          with (app / "Info.plist").open("rb") as f:
+              info = plistlib.load(f)
+          for key, expected in {"CFBundleIdentifier":"com.pocketdev.workspace","CFBundleDisplayName":"PocketDev","CFBundleExecutable":"PocketDev"}.items():
+              print(key, info.get(key))
+              assert info.get(key) == expected, (key, info.get(key))
+          assert (app / "PocketDev").is_file()
+          assert list(Path("Payload").iterdir()) == [app]
+          PY
+          zip -qr PocketDev-0.5.0-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
-          name: PocketDev-0.5.0-unsigned
-          path: PocketDev-0.5.0-unsigned.ipa
+          name: PocketDev-0.5.0-${{ github.run_id }}-${{ github.run_attempt }}-unsigned
+          path: PocketDev-0.5.0-*-unsigned.ipa
           retention-days: 7
