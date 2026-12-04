@@ -12,6 +12,9 @@ struct SourceControlView: View {
     @State private var branchName = ""
     @State private var output = "Initialize a repository or refresh status."
     @State private var busy = false
+    @State private var confirmStageAll = false
+    @State private var confirmSwitch = false
+    var afterSwitch: () -> Void = {}
     @State private var failed = false
 
     var body: some View {
@@ -19,6 +22,7 @@ struct SourceControlView: View {
             Form {
                 Section("Repository") {
                     Button("Initialize repository") { run(.initialize) }.disabled(busy)
+                    Button("Stage all changes") { confirmStageAll = true }.disabled(busy)
                     Button("Refresh status") { run(.status) }.disabled(busy)
                     if let selectedPath {
                         Button("Stage " + selectedPath) { run(.stage(selectedPath)) }.disabled(busy)
@@ -34,6 +38,7 @@ struct SourceControlView: View {
                     Button("List branches") { run(.branches) }.disabled(busy)
                     TextField("New branch name", text: $branchName).autocorrectionDisabled().textInputAutocapitalization(.never)
                     Button("Create branch") { run(.createBranch(branchName)) }.disabled(busy || branchName.isEmpty)
+                    Button("Switch to named branch") { confirmSwitch = true }.disabled(busy || branchName.isEmpty)
                 }
                 Section("Commit staged changes") {
                     TextField("Author name", text: $author)
@@ -51,6 +56,12 @@ struct SourceControlView: View {
             .navigationTitle("Source Control")
             .toolbar { Button("Done") { dismiss() }.disabled(busy) }
             .interactiveDismissDisabled(busy)
+            .confirmationDialog("Stage all non-ignored workspace changes, including deletions?", isPresented: $confirmStageAll) {
+                Button("Stage all") { run(.stageAll) }
+            }
+            .confirmationDialog("Switch branch? A clean working tree is required.", isPresented: $confirmSwitch) {
+                Button("Switch") { run(.switchBranch(branchName)) }
+            }
         }
     }
 
@@ -63,6 +74,7 @@ struct SourceControlView: View {
             failed = result.status != 0
             output = result.output
             if !failed, case .commit = operation { message = "" }
+            if !failed, case .switchBranch = operation { afterSwitch() }
         }
     }
 }
