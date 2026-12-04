@@ -253,3 +253,55 @@ NSString *PDGitCreateBranch(NSURL *root, NSString *name, int *status) {
     git_reference_free(branch); git_object_free(head); git_repository_free(repo); git_libgit2_shutdown();
     return result;
 }
+
+NSString *PDGitSwitchBranch(NSURL *root, NSString *name, int *status) {
+    int rc = git_libgit2_init();
+    if (rc < 0) return PDGitError(rc, status);
+    git_repository *repo = NULL;
+    git_reference *branch = NULL;
+    git_object *target = NULL;
+    git_status_list *list = NULL;
+    NSString *result = nil;
+    rc = PDGitOpen(&repo, root);
+    if (!rc && git_repository_state(repo) != GIT_REPOSITORY_STATE_NONE) {
+        result = @"Finish the current Git operation first."; rc = -1;
+    }
+    if (!rc) {
+        git_status_options options = GIT_STATUS_OPTIONS_INIT;
+        options.flags = GIT_STATUS_OPT_INCLUDE_UNTRACKED | GIT_STATUS_OPT_RECURSE_UNTRACKED_DIRS;
+        rc = git_status_list_new(&list, repo, &options);
+    }
+    if (!rc && git_status_list_entrycount(list)) {
+        result = @"Commit or remove changes before switching branches."; rc = -1;
+    }
+    if (!rc) rc = git_branch_lookup(&branch, repo, name.UTF8String, GIT_BRANCH_LOCAL);
+    if (!rc) rc = git_reference_peel(&target, branch, GIT_OBJECT_COMMIT);
+    if (!rc) {
+        git_checkout_options options = GIT_CHECKOUT_OPTIONS_INIT;
+        options.checkout_strategy = GIT_CHECKOUT_SAFE;
+        rc = git_checkout_tree(repo, target, &options);
+    }
+    if (!rc) rc = git_repository_set_head(repo, git_reference_name(branch));
+    if (!result) result = rc < 0 ? PDGitError(rc, status) : @"Branch switched.";
+    *status = rc;
+    git_status_list_free(list); git_object_free(target); git_reference_free(branch);
+    git_repository_free(repo); git_libgit2_shutdown();
+    return result;
+}
+NSString *PDGitStageAll(NSURL *root, int *status) {
+    int rc = git_libgit2_init();
+    if (rc < 0) return PDGitError(rc, status);
+    git_repository *repo = NULL;
+    git_index *index = NULL;
+    rc = PDGitOpen(&repo, root);
+    if (!rc) rc = git_repository_index(&index, repo);
+    NSString *result = nil;
+    if (!rc && git_index_has_conflicts(index)) { result = @"Resolve conflicts first."; rc = -1; }
+    if (!rc) rc = git_index_update_all(index, NULL, NULL, NULL);
+    if (!rc) rc = git_index_add_all(index, NULL, GIT_INDEX_ADD_DEFAULT, NULL, NULL);
+    if (!rc) rc = git_index_write(index);
+    if (!result) result = rc < 0 ? PDGitError(rc, status) : @"All changes staged.";
+    *status = rc;
+    git_index_free(index); git_repository_free(repo); git_libgit2_shutdown();
+    return result;
+}
