@@ -1,0 +1,59 @@
+#if NATIVE_GIT
+import SwiftUI
+
+struct SourceControlView: View {
+    let root: URL
+    let selectedPath: String?
+    let beforeRun: () -> Bool
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("git.author.name") private var author = ""
+    @AppStorage("git.author.email") private var email = ""
+    @State private var message = ""
+    @State private var output = "Initialize a repository or refresh status."
+    @State private var busy = false
+    @State private var failed = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Repository") {
+                    Button("Initialize repository") { run(.initialize) }.disabled(busy)
+                    Button("Refresh status") { run(.status) }.disabled(busy)
+                    if let selectedPath {
+                        Button("Stage " + selectedPath) { run(.stage(selectedPath)) }.disabled(busy)
+                    } else {
+                        Text("Select a workspace file to stage it.").foregroundStyle(.secondary)
+                    }
+                }
+                Section("Commit staged changes") {
+                    TextField("Author name", text: $author)
+                    TextField("Author email", text: $email).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Commit message", text: $message, axis: .vertical)
+                    Button("Commit") { run(.commit(name: author, email: email, message: message)) }
+                        .disabled(busy || [author, email, message].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+                }
+                Section("Result") {
+                    if busy { ProgressView("Working…") }
+                    Text(output).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                        .foregroundStyle(failed ? Color.red : Color.primary)
+                }
+            }
+            .navigationTitle("Source Control")
+            .toolbar { Button("Done") { dismiss() }.disabled(busy) }
+            .interactiveDismissDisabled(busy)
+        }
+    }
+
+    private func run(_ operation: GitService.Operation) {
+        guard !busy, beforeRun() else { return }
+        busy = true
+        Task { @MainActor in
+            defer { busy = false }
+            let result = await GitService(root: root).run(operation)
+            failed = result.status != 0
+            output = result.output
+            if !failed, case .commit = operation { message = "" }
+        }
+    }
+}
+#endif
