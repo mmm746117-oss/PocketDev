@@ -20,14 +20,15 @@ struct WorkspaceView: View {
         NavigationSplitView {
             List(selection: Binding(get: { selected }, set: { next in if save() { selected = next } })) {
                 ForEach(files, id: \.self) { file in
-                    Text(file.lastPathComponent).tag(file)
+                    Label(String(file.path.dropFirst(root.path.count + 1)), systemImage: "doc.text").tag(file)
                 }
             }
             .navigationTitle("PocketDev")
             .safeAreaInset(edge: .bottom) {
                 HStack {
-                    TextField("New filename", text: $name).textFieldStyle(.roundedBorder)
+                    TextField("Path, e.g. src/main.py", text: $name).textFieldStyle(.roundedBorder)
                     Button("Add", action: create)
+                    Button { refresh() } label: { Image(systemName: "arrow.clockwise") }
                 }.padding()
             }
         } detail: {
@@ -71,16 +72,16 @@ struct WorkspaceView: View {
     private func refresh() {
         do {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]).filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+            files = try WorkspaceFiles.list(root: root)
         } catch { self.error = error.localizedDescription }
     }
     private func create() {
         guard save() else { return }
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, !clean.hasPrefix("."), !clean.contains("/"), !clean.contains("\\") else { error = "Enter a simple filename."; return }
-        let url = root.appendingPathComponent(clean)
-        guard !FileManager.default.fileExists(atPath: url.path) else { error = "File already exists."; return }
-        do { try Data().write(to: url, options: .withoutOverwriting); name = ""; refresh(); selected = url }
+        do {
+            let url = try WorkspaceFiles.create(root: root, path: clean)
+            name = ""; refresh(); selected = url
+        }
         catch { self.error = error.localizedDescription }
     }
     private func write(_ text: String, to url: URL) {
@@ -90,7 +91,7 @@ struct WorkspaceView: View {
     @discardableResult private func save() -> Bool {
         guard let loaded, source != original else { return true }
         do {
-            guard try String(contentsOf: loaded, encoding: .utf8) == original else {
+            guard try WorkspaceFiles.safeFile(root: root, file: loaded), try String(contentsOf: loaded, encoding: .utf8) == original else {
                 error = "File changed outside PocketDev. Copy your edits before reopening."
                 return false
             }
