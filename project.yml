@@ -6,6 +6,9 @@ packages:
   Runestone:
     url: https://github.com/simonbs/Runestone.git
     exactVersion: 0.5.2
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm.git
+    exactVersion: 1.99.5
 targets:
   PocketDev:
     type: application
@@ -13,6 +16,7 @@ targets:
     sources: [App]
     dependencies:
       - package: Runestone
+      - package: SwiftTerm
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pocketdev.workspace
