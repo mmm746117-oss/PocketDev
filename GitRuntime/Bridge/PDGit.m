@@ -6,10 +6,36 @@ static NSString *PDGitError(int code, int *status) {
     const git_error *error = git_error_last();
     return error && error->message ? [NSString stringWithUTF8String:error->message] ?: @"Git error" : @"Git error";
 }
+static BOOL PDGitMetadataSafe(NSURL *root, BOOL allowMissing) {
+    NSURL *metadata = [root URLByAppendingPathComponent:@".git"];
+    NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:metadata.path error:nil];
+    if (!attrs) return allowMissing && ![[NSFileManager defaultManager] fileExistsAtPath:metadata.path];
+    if (![attrs[NSFileType] isEqual:NSFileTypeDirectory]) return NO;
+    NSString *expected = [[root URLByResolvingSymlinksInPath].path stringByAppendingPathComponent:@".git"];
+    return [[metadata URLByResolvingSymlinksInPath].path isEqualToString:expected];
+}
 static int PDGitOpen(git_repository **repo, NSURL *root) {
-    return git_repository_open_ext(repo, root.path.fileSystemRepresentation, GIT_REPOSITORY_OPEN_NO_SEARCH, NULL);
+    if (!PDGitMetadataSafe(root, NO)) {
+        git_error_set_str(GIT_ERROR_REPOSITORY, "Expected a local .git directory, not a linked repository.");
+        return -1;
+    }
+    int rc = git_repository_open_ext(repo, root.path.fileSystemRepresentation, GIT_REPOSITORY_OPEN_NO_SEARCH, NULL);
+    if (!rc) {
+        const char *workdir = git_repository_workdir(*repo);
+        const char *gitdir = git_repository_path(*repo);
+        NSString *expected = [root URLByResolvingSymlinksInPath].path;
+        NSString *actual = workdir ? [[NSString stringWithUTF8String:workdir] stringByStandardizingPath] : nil;
+        NSString *metadata = gitdir ? [[NSString stringWithUTF8String:gitdir] stringByStandardizingPath] : nil;
+        if (![actual isEqualToString:expected] || ![metadata isEqualToString:[expected stringByAppendingPathComponent:@".git"]]) {
+            git_repository_free(*repo); *repo = NULL;
+            git_error_set_str(GIT_ERROR_REPOSITORY, "Repository paths do not match workspace.");
+            return -1;
+        }
+    }
+    return rc;
 }
 NSString *PDGitInitialize(NSURL *root, int *status) {
+    if (!PDGitMetadataSafe(root, YES)) { *status = -1; return @"Unsafe repository metadata path."; }
     int rc = git_libgit2_init();
     if (rc < 0) return PDGitError(rc, status);
     git_repository *repo = NULL;
