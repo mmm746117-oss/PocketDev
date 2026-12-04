@@ -9,3 +9,5 @@ Build stabilization: added XCTest regression target and manual CI simulator test
 Stabilization follow-up: command paths now resolve component by component with containment checks, reject traversal above root, and test root navigation and external symlink rejection. Tests authored but not executed. No new version or dependencies. Manual Actions run remains required for iOS compilation.
 
 User reports successful build of v0.5.0. CI logs and regression test results not independently verified; exact run and run_tests setting unknown. Device launch and performance baseline remain pending. Next: validate installed IPA, workspace persistence, editor, native commands and offline preview before full terminal integration.
+
+Device import reported as NovelForge, so previous build cannot establish PocketDev device acceptance. Source configuration already used com.pocketdev.workspace; cause unconfirmed without actual IPA. Added explicit product/display name, clean Payload staging, plist/executable identity assertions and unique run-specific artifact filenames. Rebuild and inspect new IPA; no verification yet.
