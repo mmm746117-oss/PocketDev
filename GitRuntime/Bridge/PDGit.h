@@ -4,4 +4,7 @@ NSString *PDGitInitialize(NSURL *root, int *status);
 NSString *PDGitStatus(NSURL *root, int *status);
 NSString *PDGitStage(NSURL *root, NSString *path, int *status);
 NSString *PDGitCommit(NSURL *root, NSString *name, NSString *email, NSString *message, int *status);
+NSString *PDGitDiff(NSURL *root, BOOL staged, int *status);
+NSString *PDGitBranches(NSURL *root, int *status);
+NSString *PDGitCreateBranch(NSURL *root, NSString *name, int *status);
 NS_ASSUME_NONNULL_END
