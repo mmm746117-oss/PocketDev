@@ -35,6 +35,12 @@ struct CommandPanel: View {
             #endif
             #if NATIVE_PYTHON
             Toggle("Python code (noninteractive)", isOn: $usePython).font(.caption).disabled(running)
+            if usePython {
+                Button("Python smoke test") {
+                    input = "import sys, math, json, sqlite3, hashlib, zlib; assert math.sqrt(81)==9; assert json.loads(json.dumps([1,2]))==[1,2]; assert sqlite3.connect(':memory:').execute('select 42').fetchone()==(42,); assert zlib.decompress(zlib.compress(b'alpha'))==b'alpha'; print(sys.version); print('PYTHON SMOKE PASS')"
+                    execute()
+                }.disabled(running)
+            }
             #endif
             Toggle("SwiftTerm output", isOn: $terminalRenderer).font(.caption)
             if terminalRenderer { TerminalOutput(transcript: transcript, onInput: terminalInput) }
