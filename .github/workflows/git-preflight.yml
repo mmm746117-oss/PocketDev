@@ -1,0 +1,24 @@
+name: Native Git preflight
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build pinned libgit2
+        run: bash Scripts/build_git_ios.sh
+      - name: Compile bridge
+        run: |
+          xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=17.0 -fobjc-arc -I GitRuntime/Prepared/include -c GitRuntime/Bridge/PDGit.m -o /tmp/PDGit.o
+      - name: Upload preflight library
+        uses: actions/upload-artifact@v4
+        with:
+          name: libgit2-ios-arm64-preflight
+          path: GitRuntime/Prepared/
+          retention-days: 7
