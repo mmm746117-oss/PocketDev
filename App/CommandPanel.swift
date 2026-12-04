@@ -94,7 +94,21 @@ struct CommandPanel: View {
             encoder.outputFormatting = [.withoutEscapingSlashes]
             let code = String(decoding: try encoder.encode(source), as: UTF8.self)
             let filename = String(decoding: try encoder.encode(file.path), as: UTF8.self)
-            let wrapped = "__file__ = " + filename + "\nexec(compile(" + code + ", __file__, 'exec'))"
+            let wrapped = """
+            import sys as _pd_sys
+            import os as _pd_os
+            _pd_file = \(filename)
+            _pd_old_path = _pd_sys.path[:]
+            _pd_old_argv = _pd_sys.argv[:]
+            try:
+                _pd_sys.path.insert(0, _pd_os.path.dirname(_pd_file))
+                _pd_sys.argv = [_pd_file]
+                _pd_namespace = {'__name__': '__main__', '__file__': _pd_file, '__package__': None}
+                exec(compile(\(code), _pd_file, 'exec'), _pd_namespace)
+            finally:
+                _pd_sys.path[:] = _pd_old_path
+                _pd_sys.argv[:] = _pd_old_argv
+            """
             running = true
             transcript += "\n$ python " + file.lastPathComponent + "\n"
             Task { @MainActor in
