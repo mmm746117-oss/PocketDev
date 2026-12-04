@@ -305,3 +305,28 @@ NSString *PDGitStageAll(NSURL *root, int *status) {
     git_index_free(index); git_repository_free(repo); git_libgit2_shutdown();
     return result;
 }
+
+NSString *PDGitUnstageAll(NSURL *root, int *status) {
+    int rc = git_libgit2_init();
+    if (rc < 0) return PDGitError(rc, status);
+    git_repository *repo = NULL;
+    git_index *index = NULL;
+    git_object *tree = NULL;
+    NSString *result = nil;
+    rc = PDGitOpen(&repo, root);
+    if (!rc && git_repository_state(repo) != GIT_REPOSITORY_STATE_NONE) { result = @"Finish the current Git operation first."; rc = -1; }
+    if (!rc) rc = git_repository_index(&index, repo);
+    if (!rc && git_index_has_conflicts(index)) { result = @"Resolve conflicts first."; rc = -1; }
+    if (!rc) {
+        if (git_repository_head_unborn(repo) == 1) rc = git_index_clear(index);
+        else {
+            rc = git_revparse_single(&tree, repo, "HEAD^{tree}");
+            if (!rc) rc = git_index_read_tree(index, (git_tree *)tree);
+        }
+    }
+    if (!rc) rc = git_index_write(index);
+    if (!result) result = rc < 0 ? PDGitError(rc, status) : @"All changes unstaged. Working files preserved.";
+    *status = rc;
+    git_object_free(tree); git_index_free(index); git_repository_free(repo); git_libgit2_shutdown();
+    return result;
+}
