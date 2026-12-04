@@ -82,7 +82,7 @@ struct WorkspaceView: View {
         }
         #if NATIVE_GIT
         .sheet(isPresented: $showGit) {
-            SourceControlView(root: root, selectedPath: selected.map { relativeName($0) }, beforeRun: { save() })
+            SourceControlView(root: root, selectedPath: selected.map { relativeName($0) }, beforeRun: { save() }, afterSwitch: { selected = nil; loaded = nil; original = ""; source = ""; refresh() })
         }
         #endif
         .sheet(isPresented: $showDiagnostics) { DiagnosticsView() }
