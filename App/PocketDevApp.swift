@@ -13,6 +13,9 @@ struct WorkspaceView: View {
     @State private var error: String?
     @State private var preview = false
     @State private var showCommands = false
+    #if NATIVE_GIT
+    @State private var showGit = false
+    #endif
     @AppStorage("advancedEditor") private var advancedEditor = false
     @State private var commandHeight: CGFloat = 300
     @State private var showCreate = false
@@ -28,7 +31,13 @@ struct WorkspaceView: View {
                 }
             }
             .navigationTitle("PocketDev")
-            .toolbar { Button { showCreate = true } label: { Image(systemName: "plus") }; Button("Commands") { showCommands.toggle() } }
+            .toolbar {
+                Button { showCreate = true } label: { Image(systemName: "plus") }
+                Button("Commands") { showCommands.toggle() }
+                #if NATIVE_GIT
+                Button { if save() { showGit = true } } label: { Label("Source Control", systemImage: "arrow.triangle.branch") }
+                #endif
+            }
             .safeAreaInset(edge: .bottom) {
                 HStack {
                     TextField("Path, e.g. src/main.py", text: $name).textFieldStyle(.roundedBorder)
@@ -69,6 +78,11 @@ struct WorkspaceView: View {
             Button("Create") { create() }
             Button("Cancel", role: .cancel) {}
         }
+        #if NATIVE_GIT
+        .sheet(isPresented: $showGit) {
+            SourceControlView(root: root, selectedPath: selected.map { relativeName($0) }, beforeRun: { save() })
+        }
+        #endif
         .task { refresh() }
         .onChange(of: selected) { old, new in
             loaded = nil
