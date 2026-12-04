@@ -7,12 +7,27 @@ static NSCondition *consoleLock;
 static NSMutableString *consoleOutput;
 static NSString *consoleInput;
 static BOOL waitingForInput;
+static BOOL inputEOF;
+static BOOL outputTruncated;
 static void PDInitConsole(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         consoleLock = [NSCondition new];
         consoleOutput = [NSMutableString new];
     });
+}
+void PDResetPythonConsole(void) {
+    PDInitConsole(); [consoleLock lock];
+    [consoleOutput setString:@""]; consoleInput = nil;
+    inputEOF = NO; outputTruncated = NO; waitingForInput = NO;
+    atomic_store(&stopRequested, false);
+    [consoleLock unlock];
+}
+BOOL PDSubmitPythonEOF(void) {
+    PDInitConsole(); [consoleLock lock];
+    BOOL accepted = waitingForInput && !consoleInput && !inputEOF;
+    if (accepted) { inputEOF = YES; [consoleLock broadcast]; }
+    [consoleLock unlock]; return accepted;
 }
 void PDRequestPythonStop(void) {
     PDInitConsole();
@@ -35,6 +50,7 @@ BOOL PDSubmitPythonInput(NSString *line) {
 NSString *PDDrainPythonOutput(void) {
     PDInitConsole(); [consoleLock lock];
     NSString *value = [consoleOutput copy]; [consoleOutput setString:@""];
+    if (outputTruncated) { value = [value stringByAppendingString:@"\n[output buffer truncated]\n"]; outputTruncated = NO; }
     [consoleLock unlock]; return value;
 }
 static PyObject *PDWrite(PyObject *self, PyObject *arg) {
@@ -44,9 +60,11 @@ static PyObject *PDWrite(PyObject *self, PyObject *arg) {
     @autoreleasepool {
         NSString *value = [[NSString alloc] initWithBytes:bytes length:size encoding:NSUTF8StringEncoding];
         PDInitConsole(); [consoleLock lock];
-        if (value && consoleOutput.length < 65536) {
+        if (value) {
             NSUInteger keep = MIN(value.length, 65536 - consoleOutput.length);
-            [consoleOutput appendString:[value substringToIndex:keep]];
+            if (keep < value.length && keep > 0 && CFStringIsSurrogateHighCharacter([value characterAtIndex:keep - 1])) keep--;
+            if (keep) [consoleOutput appendString:[value substringToIndex:keep]];
+            if (keep < value.length) outputTruncated = YES;
         }
         [consoleLock unlock];
     }
@@ -58,9 +76,9 @@ static PyObject *PDRead(PyObject *self, PyObject *unused) {
     BOOL stopped;
     Py_BEGIN_ALLOW_THREADS
     [consoleLock lock]; waitingForInput = YES;
-    while (!consoleInput && !atomic_load(&stopRequested)) [consoleLock wait];
+    while (!consoleInput && !inputEOF && !atomic_load(&stopRequested)) [consoleLock wait];
     stopped = atomic_load(&stopRequested);
-    line = consoleInput; consoleInput = nil; waitingForInput = NO;
+    line = consoleInput ?: @""; consoleInput = nil; waitingForInput = NO;
     [consoleLock unlock];
     Py_END_ALLOW_THREADS
     if (stopped) { atomic_store(&stopRequested, false); PyErr_SetNone(PyExc_KeyboardInterrupt); return NULL; }
@@ -122,12 +140,7 @@ NSString *PDRunPython(NSString *source, NSURL *library, int *status) {
     const char *setup =
         "import sys, traceback, io\n"
         "class _Capture:\n"
-        " def __init__(self): self.parts=[]; self.size=0; self.truncated=False\n"
-        " def write(self, s):\n"
-        "  n=len(s); keep=min(n,65536-self.size)\n"
-        "  if keep: self.parts.append(s[:keep]); self.size+=keep; _pd_write(s[:keep])\n"
-        "  if keep<n: self.truncated=True\n"
-        "  return n\n"
+        " def write(self, s): _pd_write(s); return len(s)\n"
         " def flush(self): pass\n"
         "class _LiveInput:\n"
         " def readline(self, size=-1): return _pd_read()\n"
@@ -150,7 +163,6 @@ NSString *PDRunPython(NSString *source, NSURL *library, int *status) {
         PyObject *name = PyUnicode_FromString("__main__");
         if (name) { PyDict_SetItemString(user, "__name__", name); Py_DECREF(name); }
     }
-    atomic_store(&stopRequested, false);
     PyEval_SetTrace(PDTrace, Py_None);
     PyObject *result = user ? PyRun_String(source.UTF8String, Py_file_input, user, user) : NULL;
     PyEval_SetTrace(NULL, NULL);
@@ -172,10 +184,7 @@ NSString *PDRunPython(NSString *source, NSURL *library, int *status) {
     PySys_SetObject("stdin", oldInput); Py_XDECREF(oldInput);
     PySys_SetObject("stdout", oldOut); PySys_SetObject("stderr", oldErr);
     Py_XDECREF(oldOut); Py_XDECREF(oldErr);
-    PyObject *joined = PyRun_String("''.join(_capture.parts) + ('\\n[output truncated]' if _capture.truncated else '')", Py_eval_input, globals, globals);
-    const char *utf8 = joined ? PyUnicode_AsUTF8(joined) : NULL;
-    NSString *output = utf8 ? [NSString stringWithUTF8String:utf8] : @"Python output unavailable.";
-    Py_XDECREF(joined); Py_DECREF(capture); Py_DECREF(globals); PyErr_Clear();
+    Py_DECREF(capture); Py_DECREF(globals); PyErr_Clear();
     PyGILState_Release(gil);
-    return output;
+    return @"";
 }
