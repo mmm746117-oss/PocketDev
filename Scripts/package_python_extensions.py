@@ -36,7 +36,7 @@ for binary in modules:
         "CFBundleSupportedPlatforms": ["iPhoneOS"],
         "MinimumOSVersion": "17.0",
     }))
-    subprocess.run(["xcrun", "lipo", "-verify_arch", "arm64", str(target)], check=True)
+    subprocess.run(["xcrun", "lipo", str(target), "-verify_arch", "arm64"], check=True)
     print(f"Packaged {module}")
 if list((app / "python3.13").rglob("*.so")):
     raise SystemExit("Unconverted Python extension outside lib-dynload")
