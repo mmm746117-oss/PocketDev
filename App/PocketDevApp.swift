@@ -13,6 +13,7 @@ struct WorkspaceView: View {
     @State private var error: String?
     @State private var preview = false
     @State private var showCommands = false
+    @State private var showDiagnostics = false
     #if NATIVE_GIT
     @State private var showGit = false
     #endif
@@ -34,6 +35,7 @@ struct WorkspaceView: View {
             .toolbar {
                 Button { showCreate = true } label: { Image(systemName: "plus") }
                 Button("Commands") { showCommands.toggle() }
+                Button { if save() { showDiagnostics = true } } label: { Label("Diagnostics", systemImage: "stethoscope") }
                 #if NATIVE_GIT
                 Button { if save() { showGit = true } } label: { Label("Source Control", systemImage: "arrow.triangle.branch") }
                 #endif
@@ -83,6 +85,7 @@ struct WorkspaceView: View {
             SourceControlView(root: root, selectedPath: selected.map { relativeName($0) }, beforeRun: { save() })
         }
         #endif
+        .sheet(isPresented: $showDiagnostics) { DiagnosticsView() }
         .task { refresh() }
         .onChange(of: selected) { old, new in
             loaded = nil
