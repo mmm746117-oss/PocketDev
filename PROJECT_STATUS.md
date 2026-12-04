@@ -5,3 +5,5 @@ Added actual Foundation-backed local utilities pwd, ls, cd, cat, mkdir, echo, he
 Architecture decision: user approved best-fit performance-first native hybrid stack; see AGENTS.md. This is a policy update, not new runtime implementation. No benchmarks or build verification yet.
 
 Build stabilization: added XCTest regression target and manual CI simulator test option (default true). Tests cover nested creation, duplicate and traversal rejection, actual command reads and unsupported commands. No tests executed yet. Connector cannot dispatch a new workflow; user must run Actions manually. Version remains 0.5.0 until build evidence. Next: inspect CI logs and fix failures before adding terminal dependencies.
+
+Stabilization follow-up: command paths now resolve component by component with containment checks, reject traversal above root, and test root navigation and external symlink rejection. Tests authored but not executed. No new version or dependencies. Manual Actions run remains required for iOS compilation.
