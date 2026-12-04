@@ -1,5 +1,16 @@
 #import "PDPython.h"
 #include <Python/Python.h>
+#include <stdatomic.h>
+
+static atomic_bool stopRequested = false;
+void PDRequestPythonStop(void) { atomic_store(&stopRequested, true); }
+static int PDTrace(PyObject *obj, PyFrameObject *frame, int event, PyObject *arg) {
+    if (atomic_exchange(&stopRequested, false)) {
+        PyErr_SetNone(PyExc_KeyboardInterrupt);
+        return -1;
+    }
+    return 0;
+}
 
 // Call on a single dedicated interpreter thread. Not yet linked.
 NSString *PDRunPython(NSString *source, NSURL *library, int *status) {
@@ -66,7 +77,11 @@ NSString *PDRunPython(NSString *source, NSURL *library, int *status) {
         PyObject *name = PyUnicode_FromString("__main__");
         if (name) { PyDict_SetItemString(user, "__name__", name); Py_DECREF(name); }
     }
+    atomic_store(&stopRequested, false);
+    PyEval_SetTrace(PDTrace, Py_None);
     PyObject *result = user ? PyRun_String(source.UTF8String, Py_file_input, user, user) : NULL;
+    PyEval_SetTrace(NULL, NULL);
+    atomic_store(&stopRequested, false);
     *status = result ? 0 : 1;
     if (!result) {
         // Fetch the exception instead of PyErr_PrintEx, which can exit on SystemExit.
