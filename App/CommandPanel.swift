@@ -30,7 +30,7 @@ struct CommandPanel: View {
             Toggle("Experimental native shell", isOn: $useNative).font(.caption).disabled(running)
             #endif
             Toggle("SwiftTerm output", isOn: $terminalRenderer).font(.caption)
-            if terminalRenderer { TerminalOutput(transcript: transcript) }
+            if terminalRenderer { TerminalOutput(transcript: transcript, onInput: terminalInput) }
             else { ScrollView { Text(transcript).font(.system(.footnote, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) } }
             HStack {
                 TextField("Command", text: $input).font(.system(.body, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never).focused($commandFocused).onSubmit(execute)
@@ -40,6 +40,17 @@ struct CommandPanel: View {
                 Button("Clear") { transcript = "" }
             }
         }.padding().frame(maxHeight: .infinity)
+    }
+    private func terminalInput(_ bytes: ArraySlice<UInt8>) {
+        guard !running else { return }
+        if bytes.elementsEqual([13]) || bytes.elementsEqual([10]) { execute(); return }
+        if bytes.elementsEqual([127]) || bytes.elementsEqual([8]) {
+            if !input.isEmpty { input.removeLast() }; return
+        }
+        if bytes.elementsEqual([3]) { input = ""; return }
+        guard let value = String(bytes: bytes, encoding: .utf8), value.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { return }
+        guard input.utf8.count + value.utf8.count <= 8192 else { return }
+        input += value
     }
     private func recall(_ offset: Int) {
         if historyIndex == history.count { draft = input }
