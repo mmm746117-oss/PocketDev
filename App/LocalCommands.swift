@@ -43,9 +43,18 @@ struct LocalCommands {
     }
     private func resolve(_ path: String) throws -> URL {
         let base = root.resolvingSymlinksInPath().standardizedFileURL
-        let start = path.hasPrefix("/") ? base : cwd
-        let url = start.appendingPathComponent(path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))).standardizedFileURL.resolvingSymlinksInPath()
-        guard url.path == base.path || url.path.hasPrefix(base.path + "/") else { throw Failure.path }
+        var url = path.hasPrefix("/") ? base : cwd.resolvingSymlinksInPath()
+        for part in path.split(separator: "/") {
+            if part == "." { continue }
+            if part == ".." {
+                guard url.path != base.path else { throw Failure.path }
+                url.deleteLastPathComponent()
+            } else {
+                url.appendPathComponent(String(part))
+                url = url.resolvingSymlinksInPath().standardizedFileURL
+            }
+            guard url.path == base.path || url.path.hasPrefix(base.path + "/") else { throw Failure.path }
+        }
         return url
     }
     enum Failure: LocalizedError {
