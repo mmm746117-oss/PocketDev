@@ -71,11 +71,17 @@ struct CommandPanel: View {
                 Button { recall(-1) } label: { Image(systemName: "chevron.up") }.disabled(running || historyIndex == 0)
                 Button { recall(1) } label: { Image(systemName: "chevron.down") }.disabled(running || historyIndex >= history.count)
                 Button(running ? "Running…" : "Run", action: execute).disabled(running)
+                #if NATIVE_PYTHON
+                if running && usePython { Button("Stop", role: .destructive) { PDRequestPythonStop() } }
+                #endif
                 Button("Clear") { transcript = "" }
             }
         }.padding().frame(maxHeight: .infinity)
     }
     private func terminalInput(_ bytes: ArraySlice<UInt8>) {
+        #if NATIVE_PYTHON
+        if running && usePython && bytes.elementsEqual([3]) { PDRequestPythonStop(); return }
+        #endif
         guard !running else { return }
         if bytes.elementsEqual([13]) || bytes.elementsEqual([10]) { execute(); return }
         if bytes.elementsEqual([127]) || bytes.elementsEqual([8]) {
