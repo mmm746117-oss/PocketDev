@@ -12,10 +12,13 @@ struct WorkspaceView: View {
     @State private var name = ""
     @State private var error: String?
     @State private var preview = false
+    @State private var loaded: URL?
+    @State private var original = ""
+    @Environment(\.scenePhase) private var scenePhase
     private var root: URL { URL.documentsDirectory.appendingPathComponent("Workspace", isDirectory: true) }
     var body: some View {
         NavigationSplitView {
-            List(selection: $selected) {
+            List(selection: Binding(get: { selected }, set: { next in if save() { selected = next } })) {
                 ForEach(files, id: \.self) { file in
                     Text(file.lastPathComponent).tag(file)
                 }
@@ -33,25 +36,33 @@ struct WorkspaceView: View {
                     HStack {
                         Text(selected.lastPathComponent).font(.headline)
                         Spacer()
-                        Button("Save") { save() }
+                        Button("Save") { _ = save() }.disabled(loaded != selected)
                         if selected.pathExtension.lowercased() == "html" {
-                            Button(preview ? "Editor" : "Preview") { save(); preview.toggle() }
+                            Button(preview ? "Editor" : "Preview") { if save() { preview.toggle() } }.disabled(loaded != selected)
                         }
                     }.padding()
                     if preview { WebPreview(file: selected, root: root) }
-                    else { TextEditor(text: $source).font(.system(.body, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never) }
+                    else if loaded == selected { TextEditor(text: $source).font(.system(.body, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never) }
                 }
             } else { ContentUnavailableView("Select a file", systemImage: "doc.text") }
         }
         .task { refresh() }
         .onChange(of: selected) { old, new in
-            if let old { write(source, to: old) }
+            loaded = nil
+            original = ""
             preview = false
             if let new {
-                do { source = try String(contentsOf: new, encoding: .utf8) }
+                do {
+                    let values = try new.resourceValues(forKeys: [.isSymbolicLinkKey, .fileSizeKey])
+                    guard values.isSymbolicLink != true, (values.fileSize ?? Int.max) <= 2_000_000 else { throw CocoaError(.fileReadUnsupportedScheme) }
+                    source = try String(contentsOf: new, encoding: .utf8)
+                    original = source
+                    loaded = new
+                }
                 catch { source = ""; selectedReadError(error) }
             } else { source = "" }
         }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { _ = save() } }
         .alert("Workspace error", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK") { error = nil }
         } message: { Text(error ?? "") }
@@ -64,6 +75,7 @@ struct WorkspaceView: View {
         } catch { self.error = error.localizedDescription }
     }
     private func create() {
+        guard save() else { return }
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, !clean.hasPrefix("."), !clean.contains("/"), !clean.contains("\\") else { error = "Enter a simple filename."; return }
         let url = root.appendingPathComponent(clean)
@@ -75,7 +87,18 @@ struct WorkspaceView: View {
         do { try text.write(to: url, atomically: true, encoding: .utf8) }
         catch { self.error = error.localizedDescription }
     }
-    private func save() { if let selected { write(source, to: selected) } }
+    @discardableResult private func save() -> Bool {
+        guard let loaded, source != original else { return true }
+        do {
+            guard try String(contentsOf: loaded, encoding: .utf8) == original else {
+                error = "File changed outside PocketDev. Copy your edits before reopening."
+                return false
+            }
+            try source.write(to: loaded, atomically: true, encoding: .utf8)
+            original = source
+            return true
+        } catch { self.error = error.localizedDescription; return false }
+    }
 }
 
 struct WebPreview: UIViewRepresentable {
