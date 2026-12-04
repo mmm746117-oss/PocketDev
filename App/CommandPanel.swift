@@ -3,6 +3,7 @@ import SwiftUI
 struct CommandPanel: View {
     @State private var engine: LocalCommands
     @State private var input = ""
+    @State private var terminalRenderer = true
     @State private var transcript = "Local utilities — type help. Full shell not installed."
     let beforeRun: () -> Bool
     let afterRun: () -> Void
@@ -13,7 +14,9 @@ struct CommandPanel: View {
     }
     var body: some View {
         VStack(alignment: .leading) {
-            ScrollView { Text(transcript).font(.system(.footnote, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+            Toggle("SwiftTerm output", isOn: $terminalRenderer).font(.caption)
+            if terminalRenderer { TerminalOutput(transcript: transcript) }
+            else { ScrollView { Text(transcript).font(.system(.footnote, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) } }
             HStack {
                 TextField("Command", text: $input).font(.system(.body, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never).onSubmit(execute)
                 Button("Run", action: execute)
