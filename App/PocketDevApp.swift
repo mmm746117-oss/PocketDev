@@ -19,6 +19,7 @@ struct WorkspaceView: View {
     @State private var showSymbols = false
     @State private var showInspection = false
     @State private var showLiveIntelligence = false
+    @State private var showAgent = false
     @State private var cursorOffset = 0
     @State private var indexRevision = UUID()
     @State private var indexStatus = "Index pending"
@@ -74,6 +75,7 @@ struct WorkspaceView: View {
                             Button("Code outline") { showOutline = true }.disabled(loaded != selected)
                             Button("Inspect symbol") { showInspection = true }.disabled(loaded != selected || preview)
                             Button("Live language intelligence…") { showLiveIntelligence = true }.disabled(loaded != selected || preview || CodeIntelligence.Language.detect(selected) == .plain)
+                            Button("Coding Agent…") { showAgent = true }.disabled(loaded != selected || preview || selected.pathExtension.lowercased() == "wasm")
                             Button("Workspace symbols") { if save() { showSymbols = true } }
                         }
                         Button("Save") { _ = save() }.disabled(loaded != selected)
@@ -86,7 +88,7 @@ struct WorkspaceView: View {
                         VStack(spacing:16) {
                             Image(systemName:"cpu").font(.largeTitle)
                             Text("WebAssembly binary").font(.headline)
-                            Text("Open Commands → Run Wasm to invoke an exported i32 function.").font(.caption)
+                            Text("Open Commands → Run Wasm to inspect and invoke a numeric function.").font(.caption)
                             Button("Open Commands") { showCommands = true }
                         }.frame(maxWidth:.infinity,maxHeight:.infinity)
                     } else if preview { WebPreview(file: selected, root: root) }
@@ -136,6 +138,19 @@ struct WorkspaceView: View {
                 preview = false
                 editorJump = EditorJump(line: line)
             } }
+        }
+        .sheet(isPresented:$showAgent) {
+            if let loaded {
+                let snapshot = source
+                CodingAgentView(path:relativeName(loaded),source:snapshot) { replacement in
+                    guard self.loaded == loaded, selected == loaded,
+                          (try? AgentProtocol.validateEdit(expected:snapshot,current:source,replacement:replacement)) != nil else { return false }
+                    source = replacement
+                    cursorOffset = 0
+                    editorJump = EditorJump(line:1)
+                    return true
+                }
+            }
         }
         .sheet(isPresented: $showLiveIntelligence) {
             if let loaded {

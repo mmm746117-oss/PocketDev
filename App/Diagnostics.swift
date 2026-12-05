@@ -298,6 +298,14 @@ enum DiagnosticSuite {
             return "Native import-free Wasm returned 42; signature inspection, typed calls, wrong arity, infinite loop fuel and invalid binary verified."
         })
         #endif
+        results.append(await check("Coding agent offline safety and protocol") {
+            let request = try AgentProtocol.payload(provider:.compatible,endpoint:AgentProtocol.Provider.compatible.defaultEndpoint,key:"fixture-key",model:"fixture",mode:.explain,prompt:"Explain",path:"private.py",source:nil,maxTokens:1024)
+            let body = String(decoding:request.body,as:UTF8.self)
+            let proposal = try AgentProtocol.proposal(#"{"explanation":"fix","replacement":"new"}"#)
+            let stale = (try? AgentProtocol.validateEdit(expected:"old",current:"changed",replacement:proposal.replacement)) == nil
+            try require(!body.contains("private.py") && !body.contains("fixture-key") && stale && proposal.replacement == "new","Agent consent or stale edit validation failed")
+            return "Provider payload, omitted file context, strict proposal and stale-edit rejection verified offline. No model call or credential required."
+        })
         return results
     }
 }

@@ -1,0 +1,36 @@
+import Foundation
+
+/// Session-only credentials and normal TLS trust. Redirects are rejected.
+final class AgentHTTPClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,completionHandler:@escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+    func send(_ payload:AgentProtocol.Payload) async throws -> Data {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 45
+        config.timeoutIntervalForResource = 90
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        config.urlCredentialStorage = nil
+        let session = URLSession(configuration:config,delegate:self,delegateQueue:nil)
+        defer { session.invalidateAndCancel() }
+        var request = URLRequest(url:payload.url)
+        request.httpMethod = "POST"; request.httpBody = payload.body
+        for (k,v) in payload.headers { request.setValue(v,forHTTPHeaderField:k) }
+        let (bytes,response) = try await session.bytes(for:request)
+        guard let http = response as? HTTPURLResponse else { throw AgentProtocol.Failure.response }
+        guard http.statusCode == 200 else { throw HTTPFailure(status:http.statusCode) }
+        guard http.expectedContentLength <= 524288 else { throw AgentProtocol.Failure.limit }
+        var data = Data()
+        for try await byte in bytes {
+            try Task.checkCancellation()
+            guard data.count < 524288 else { throw AgentProtocol.Failure.limit }
+            data.append(byte)
+        }
+        return data
+    }
+    struct HTTPFailure: LocalizedError {
+        let status:Int
+        var errorDescription:String? { "Provider HTTP \(status). Check model, API key, quota and endpoint." }
+    }
+}
