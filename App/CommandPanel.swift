@@ -5,7 +5,7 @@ struct CommandPanel: View {
     @State private var running = false
     @State private var useJavaScript = false
     @State private var resetJavaScript = false
-    @State private var javascript = JavaScriptRuntime()
+    @State private var javascript: JavaScriptRuntime
     #if NATIVE_SHELL
     @State private var nativeEngine: NativeShellBackend
     @State private var useNative = false
@@ -34,6 +34,7 @@ struct CommandPanel: View {
     let afterRun: () -> Void
     init(root: URL, selectedScript: URL? = nil, beforeRun: @escaping () -> Bool, afterRun: @escaping () -> Void) {
         _engine = State(initialValue: CommandSession(root: root))
+        _javascript = State(initialValue: JavaScriptRuntime(root: root))
         #if NATIVE_SHELL
         _nativeEngine = State(initialValue: NativeShellBackend(root: root))
         #endif
@@ -263,7 +264,7 @@ struct CommandPanel: View {
         if !fresh { resetJavaScript = false }
         Task { @MainActor in
             defer { running = false }
-            let runtime = fresh ? JavaScriptRuntime() : javascript
+            let runtime = fresh ? JavaScriptRuntime(root: root) : javascript
             let result = await runtime.execute(source, reset: reset)
             transcript += "\n" + result.output + (result.succeeded ? "" : "[JavaScript failed]\n")
             if transcript.count > 65536 { transcript = String(transcript.suffix(65536)) }
