@@ -32,6 +32,7 @@ struct BasicCodeEditor: UIViewRepresentable {
     @Binding var text: String
     var jump: EditorJump? = nil
     var smartIndent = true
+    var pairBrackets = true
     var language: CodeIntelligence.Language = .plain
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UITextView {
@@ -105,6 +106,12 @@ struct BasicCodeEditor: UIViewRepresentable {
         init(_ parent: BasicCodeEditor) { self.parent = parent }
         func textViewDidChange(_ textView: UITextView) { parent.text = textView.text }
         func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText replacement: String) -> Bool {
+            if parent.pairBrackets, parent.language != .plain, view.markedTextRange == nil, range.length == 0,
+               let closing = ["(": ")", "[": "]", "{": "}"][replacement] {
+                view.insertText(replacement + closing)
+                view.selectedRange = NSRange(location: range.location + 1, length: 0)
+                return false
+            }
             guard parent.smartIndent, replacement == "\n", view.markedTextRange == nil, range.length == 0 else { return true }
             let source = view.text as NSString
             guard range.location <= source.length else { return true }
