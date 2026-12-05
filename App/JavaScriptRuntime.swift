@@ -54,6 +54,39 @@ final class JavaScriptRuntime: @unchecked Sendable {
                         readJSON(path) { return JSON.parse(this.readText(path)); }
                     });
                     """)
+                    context.evaluateScript("""
+                    (() => {
+                        const read = workspace.readText;
+                        const cache = new Map();
+                        const compile = Function;
+                        function load(path, parent = '') {
+                            if (typeof path !== 'string' || !path.startsWith('./'))
+                                throw new Error('Only explicit relative local modules are supported');
+                            const parts = path.slice(2).split('/');
+                            if (parts.some(p => !p || p.startsWith('.') || p.includes(String.fromCharCode(92))))
+                                throw new Error('Invalid module path');
+                            let key = parent + parts.join('/');
+                            if (!key.endsWith('.js') && !key.endsWith('.json')) key += '.js';
+                            if (cache.has(key)) return cache.get(key).exports;
+                            if (cache.size >= 128) throw new Error('Module cache limit reached');
+                            const source = read(key);
+                            const module = { exports: {} };
+                            cache.set(key, module);
+                            try {
+                                if (key.endsWith('.json')) module.exports = JSON.parse(source);
+                                else {
+                                    const directory = key.slice(0, key.lastIndexOf('/') + 1);
+                                    compile('module', 'exports', 'require', source)(module, module.exports, p => load(p, directory));
+                                }
+                                return module.exports;
+                            } catch (error) {
+                                cache.delete(key);
+                                throw error;
+                            }
+                        }
+                        globalThis.require = path => load(path);
+                    })();
+                    """)
                     context.evaluateScript("globalThis.console = { log: (...args) => __pdLog(args.map(String).join(' ')), error: (...args) => __pdLog(args.map(String).join(' ')) };")
                 }
                 if let value = self.context?.evaluateScript(source), !value.isUndefined, !self.failure {
