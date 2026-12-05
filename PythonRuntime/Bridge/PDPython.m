@@ -124,6 +124,12 @@ NSString *PDRunPython(NSString *source, NSURL *library, BOOL repl, BOOL reset, i
                 PyMem_RawFree(extensionPath);
             }
         }
+        // LiveContainer's process executable is not the guest bundle executable.
+        // CPython's AppleFrameworkLoader resolves .fwork paths from sys.executable.
+        NSString *bundleRoot = library.URLByDeletingLastPathComponent.path;
+        NSString *guestExecutable = [bundleRoot stringByAppendingPathComponent:@"PocketDev"];
+        if (!PyStatus_Exception(result)) result = PyConfig_SetBytesString(&config, &config.executable, guestExecutable.fileSystemRepresentation);
+        if (!PyStatus_Exception(result)) result = PyConfig_SetBytesString(&config, &config.base_executable, guestExecutable.fileSystemRepresentation);
         if (!PyStatus_Exception(result)) result = Py_InitializeFromConfig(&config);
         NSString *error = PyStatus_Exception(result) ? [NSString stringWithUTF8String:result.err_msg ?: "Python initialization failed"] : nil;
         PyConfig_Clear(&config);
