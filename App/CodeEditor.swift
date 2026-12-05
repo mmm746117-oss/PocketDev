@@ -29,8 +29,8 @@ struct CodeEditor: UIViewRepresentable {
     }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UIView {
-        let container = UIStackView()
-        container.axis = .vertical
+        let container = UIView()
+        container.clipsToBounds = true
         let view = Runestone.TextView()
         if let grammar {
             view.setState(TextViewState(text: text, theme: DefaultTheme(), language: grammar))
@@ -45,10 +45,13 @@ struct CodeEditor: UIViewRepresentable {
         view.editorDelegate = context.coordinator
         let bar = context.coordinator.accessory
         bar.translatesAutoresizingMaskIntoConstraints = false
-        bar.heightAnchor.constraint(equalToConstant: 44).isActive = true
         bar.isHidden = true
-        container.addArrangedSubview(bar)
-        container.addArrangedSubview(view)
+        view.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(view)
+        NSLayoutConstraint.activate([view.topAnchor.constraint(equalTo: container.topAnchor), view.bottomAnchor.constraint(equalTo: container.bottomAnchor), view.leadingAnchor.constraint(equalTo: container.leadingAnchor), view.trailingAnchor.constraint(equalTo: container.trailingAnchor)])
+        bar.translatesAutoresizingMaskIntoConstraints = true
+        container.addSubview(bar)
+        context.coordinator.host = container
         context.coordinator.activeView = view
         return container
     }
@@ -60,6 +63,7 @@ struct CodeEditor: UIViewRepresentable {
     final class Coordinator: NSObject, TextViewDelegate {
         var parent: CodeEditor
         weak var activeView: Runestone.TextView?
+        weak var host: UIView?
         private var task: Task<Void, Never>?
         private var candidates: [String] = []
         private var snapshot = ""
@@ -107,7 +111,21 @@ struct CodeEditor: UIViewRepresentable {
                     item.tag = index
                     return item
                 }
+                self.positionSuggestions(view)
             }
+        }
+        private func positionSuggestions(_ view: Runestone.TextView) {
+            guard let host, !candidates.isEmpty, let selection = view.selectedTextRange else { accessory.isHidden = true; return }
+            let caret = view.convert(view.caretRect(for: selection.end), to: host)
+            guard !caret.isNull, !caret.isInfinite, host.bounds.intersects(caret.insetBy(dx: -2, dy: -2)) else { accessory.isHidden = true; return }
+            let width = min(host.bounds.width, max(120, CGFloat(candidates.count) * 110))
+            let height: CGFloat = 44
+            let x = max(0, min(caret.minX, host.bounds.width - width))
+            let y = caret.maxY + height + 4 <= host.bounds.height ? caret.maxY + 4 : max(0, caret.minY - height - 4)
+            accessory.frame = CGRect(x: x, y: y, width: width, height: height)
+            accessory.layer.cornerRadius = 10
+            accessory.clipsToBounds = true
+            accessory.isHidden = false
         }
         @objc private func accept(_ item: UIBarButtonItem) {
             guard let view = activeView, candidates.indices.contains(item.tag), view.text == snapshot, view.selectedRange == NSRange(location: cursor, length: 0), view.markedTextRange == nil else { return }
