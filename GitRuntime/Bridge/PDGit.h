@@ -15,4 +15,6 @@ NSString *PDGitClone(NSURL *root, NSString *url, NSString *folder, NSString *use
 NSString *PDGitFetch(NSURL *root, NSString *username, NSString *token, NSString *expectedURL, int *status);
 NSString *PDGitPull(NSURL *root, NSString *username, NSString *token, NSString *expectedURL, int *status);
 NSString *PDGitPush(NSURL *root, NSString *username, NSString *token, NSString *expectedURL, int *status);
+NSString *PDGitOrigin(NSURL *root, int *status);
+NSString *PDGitAddOrigin(NSURL *root, NSString *url, int *status);
 NS_ASSUME_NONNULL_END
