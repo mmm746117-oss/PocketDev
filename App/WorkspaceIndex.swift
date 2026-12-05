@@ -21,7 +21,7 @@ enum WorkspaceIndex {
     }
     static func cacheURL() -> URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("PocketDevIndex-v1", isDirectory: true)
+            .appendingPathComponent("PocketDevIndex-v2", isDirectory: true)
             .appendingPathComponent("symbols.sqlite")
     }
     private final class Database {
@@ -72,7 +72,7 @@ enum WorkspaceIndex {
         let db = try Database(database, create: true)
         try db.query("PRAGMA page_size=4096")
         try db.query("PRAGMA max_page_count=16384")
-        try db.query("CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, stamp TEXT NOT NULL)")
+        try db.query("CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, stamp TEXT NOT NULL, truncated INTEGER NOT NULL)")
         try db.query("CREATE TABLE IF NOT EXISTS symbols(path TEXT NOT NULL, name TEXT NOT NULL, line INTEGER NOT NULL, language TEXT NOT NULL)")
         try db.query("CREATE INDEX IF NOT EXISTS symbol_prefix ON symbols(language,name,path)")
         try db.query("CREATE INDEX IF NOT EXISTS symbol_file ON symbols(path)")
@@ -95,7 +95,7 @@ enum WorkspaceIndex {
         }
         try db.query("INSERT OR REPLACE INTO meta VALUES ('root',?)", [root.path])
         try db.query("INSERT OR REPLACE INTO meta VALUES ('mode',?)", [mode])
-        let old = Dictionary(uniqueKeysWithValues: try db.query("SELECT path,stamp FROM files").map { ($0[0], $0[1]) })
+        let old = Dictionary(uniqueKeysWithValues: try db.query("SELECT path,stamp,truncated FROM files").map { ($0[0], ($0[1], $0[2] == "1")) })
         func remove(_ path: String) throws {
             try db.query("DELETE FROM symbols WHERE path=?", [path])
             if mode != "none" { try db.query("DELETE FROM symbol_fts WHERE path=?", [path]) }
@@ -132,7 +132,8 @@ enum WorkspaceIndex {
             guard !relative.contains("\u{0}"), !seen.contains(relative) else { continue }
             let stamp = String(size) + ":" + String(date.timeIntervalSinceReferenceDate)
             bytes += size
-            if old[relative] == stamp {
+            if let previous = old[relative], previous.0 == stamp {
+                if previous.1 { limited = true }
                 seen.insert(relative); reused += 1; continue
             }
             guard let handle = try? FileHandle(forReadingFrom: file) else { continue }
@@ -141,8 +142,9 @@ enum WorkspaceIndex {
             guard let data, data.count <= 1_048_576, data.count == size,
                   !data.contains(0), let source = String(data: data, encoding: .utf8) else { continue }
             let declarations = CodeIntelligence.symbols(in: source, language: language)
-            if declarations.count > 128 { limited = true }
-            try remove(relative)
+            let truncated = declarations.count > 128 || declarations.contains { $0.name.utf8.count > 256 }
+            if truncated { limited = true }
+            if old[relative] != nil { try remove(relative) }
             for symbol in declarations.prefix(128) where symbol.name.utf8.count <= 256 {
                 let fields = [relative, symbol.name, String(symbol.line), language.rawValue]
                 try db.query("INSERT INTO symbols(path,name,line,language) VALUES (?,?,?,?)", fields)
@@ -150,7 +152,7 @@ enum WorkspaceIndex {
                     try db.query("INSERT INTO symbol_fts(path,name,line,language) VALUES (?,?,?,?)", fields)
                 }
             }
-            try db.query("INSERT INTO files VALUES (?,?)", [relative, stamp])
+            try db.query("INSERT INTO files VALUES (?,?,?)", [relative, stamp, truncated ? "1" : "0"])
             seen.insert(relative); parsed += 1
         }
         let removed = old.keys.filter { !seen.contains($0) }

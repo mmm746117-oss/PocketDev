@@ -162,7 +162,9 @@ struct WorkspaceView: View {
                 catch { source = ""; selectedReadError(error) }
             } else { source = "" }
         }
-        .onChange(of: scenePhase) { _, phase in if phase != .active { _ = save() } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { refresh() } else { _ = save() }
+        }
         .alert("Workspace error", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK") { error = nil }
         } message: { Text(error ?? "") }

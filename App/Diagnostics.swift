@@ -220,6 +220,7 @@ enum DiagnosticSuite {
         })
         results.append(await check("Persistent workspace symbol index") {
             let fixture = root.appendingPathComponent("index-fixture", isDirectory: true)
+            try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: true)
             let database = root.appendingPathComponent(".diagnostic-index/symbols.sqlite")
             let first = try WorkspaceFiles.create(root: fixture, path: "a.py")
             let second = try WorkspaceFiles.create(root: fixture, path: "b.py")

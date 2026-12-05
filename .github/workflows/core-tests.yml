@@ -10,8 +10,5 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          mkdir -p PortableTests/Sources PortableTests/Tests
-          cp App/WorkspaceFiles.swift App/LocalCommands.swift App/CommandSession.swift PortableTests/Sources/
-          cp Tests/WorkspaceTests.swift PortableTests/Tests/
-          swift test --package-path PortableTests
+      - run: apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev pkg-config
+      - run: bash Scripts/test_core.sh

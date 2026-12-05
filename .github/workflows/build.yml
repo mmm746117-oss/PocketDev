@@ -23,7 +23,18 @@ on:
 permissions:
   contents: read
 jobs:
+  core:
+    runs-on: ubuntu-latest
+    container: swift:5.10
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev pkg-config
+      - run: bash Scripts/test_core.sh
   build:
+    needs: core
     runs-on: macos-15
     timeout-minutes: 25
     steps:
