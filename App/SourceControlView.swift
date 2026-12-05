@@ -10,6 +10,8 @@ struct SourceControlView: View {
     @AppStorage("git.author.email") private var email = ""
     @State private var message = ""
     @State private var remoteURL = ""
+    @State private var remoteUsername = ""
+    @State private var remoteToken = ""
     @State private var cloneFolder = ""
     @State private var repositoryFolder = ""
     @State private var repositories: [String] = []
@@ -62,10 +64,13 @@ struct SourceControlView: View {
                 }
                 Section("Remote Git") {
                     TextField("HTTPS repository URL", text: $remoteURL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Git username (optional for public repositories)", text: $remoteUsername).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    SecureField("Access token (session only)", text: $remoteToken).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("Clear credentials") { remoteToken = ""; remoteUsername = "" }.disabled(busy)
                     Button("Check connection") { run(.remoteProbe(remoteURL)) }.disabled(busy || remoteURL.isEmpty)
                     TextField("New clone folder", text: $cloneFolder).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button("Clone into workspace") { run(.clone(remoteURL, cloneFolder)) }.disabled(busy || remoteURL.isEmpty || cloneFolder.isEmpty)
-                    Button("Fetch origin") { run(.fetch) }.disabled(busy)
+                    Button("Clone into workspace") { run(.clone(remoteURL, cloneFolder, remoteUsername, remoteToken)) }.disabled(busy || remoteURL.isEmpty || cloneFolder.isEmpty)
+                    Button("Fetch origin") { run(.fetch(remoteUsername, remoteToken)) }.disabled(busy)
                 }
                 Section("Changes") {
                     Button("Unstaged diff") { run(.diff(false)) }.disabled(busy)
@@ -112,10 +117,10 @@ struct SourceControlView: View {
             if case .clone = operation { target = root } else { target = activeRoot }
             let result = await GitService(root: target).run(operation)
             failed = result.status != 0
-            output = result.output
+            output = remoteToken.isEmpty ? result.output : result.output.replacingOccurrences(of: remoteToken, with: "[redacted]")
             if !failed, case .commit = operation { message = "" }
             if !failed, case .switchBranch = operation { afterSwitch() }
-            if !failed, case .clone(_, let folder) = operation { refreshRepositories(); repositoryFolder = folder; afterSwitch() }
+            if !failed, case .clone(_, let folder, _, _) = operation { refreshRepositories(); repositoryFolder = folder; afterSwitch() }
         }
     }
 }
