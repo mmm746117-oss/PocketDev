@@ -11,6 +11,6 @@ NSString *PDGitSwitchBranch(NSURL *root, NSString *name, int *status);
 NSString *PDGitStageAll(NSURL *root, int *status);
 NSString *PDGitUnstageAll(NSURL *root, int *status);
 NSString *PDGitRemoteProbe(NSString *url, int *status);
-NSString *PDGitClone(NSURL *root, NSString *url, NSString *folder, int *status);
-NSString *PDGitFetch(NSURL *root, int *status);
+NSString *PDGitClone(NSURL *root, NSString *url, NSString *folder, NSString *username, NSString *token, int *status);
+NSString *PDGitFetch(NSURL *root, NSString *username, NSString *token, int *status);
 NS_ASSUME_NONNULL_END
