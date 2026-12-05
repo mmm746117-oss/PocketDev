@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
       - name: Resolve Wasmi dependency lock
         run: |
-          test -f WasmRuntime/Cargo.lock || cargo generate-lockfile --manifest-path WasmRuntime/Cargo.toml
+          test -f WasmRuntime/Cargo.lock
           echo "POCKETDEV_WASM_LOCK_BEGIN"
           cat WasmRuntime/Cargo.lock
           echo "POCKETDEV_WASM_LOCK_END"
