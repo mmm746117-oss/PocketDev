@@ -3,6 +3,7 @@ import SwiftUI
 struct CommandPanel: View {
     @State private var engine: CommandSession
     @State private var running = false
+    @State private var showRuntimes = false
     @State private var useJavaScript = false
     @State private var resetJavaScript = false
     @State private var javascript: JavaScriptRuntime
@@ -92,6 +93,7 @@ struct CommandPanel: View {
                 if running { ProgressView().controlSize(.small) }
                 if canSendInput { Text("Input").foregroundStyle(.secondary) }
                 Menu {
+                    Button("Runtime information") { showRuntimes = true }
                     Toggle("SwiftTerm output", isOn: $terminalRenderer)
                     Button("Clear output") { transcript = "" }
                     if useJavaScript { Button(resetJavaScript ? "Reset queued" : "Reset JavaScript REPL") { resetJavaScript = true }.disabled(running) }
@@ -126,6 +128,39 @@ struct CommandPanel: View {
             draft = ""
             input = ""
             transcript = String((transcript + "\n--- " + title + " ---\n").suffix(65536))
+        }
+        .sheet(isPresented: $showRuntimes) {
+            NavigationStack {
+                Form {
+                    Section("Available runtimes") {
+                        LabeledContent("Local utilities", value: "Built in")
+                        #if NATIVE_SHELL
+                        LabeledContent("Native shell", value: "Bundled")
+                        #else
+                        LabeledContent("Native shell", value: "Not bundled")
+                        #endif
+                        #if NATIVE_PYTHON
+                        LabeledContent("CPython", value: "3.13")
+                        #else
+                        LabeledContent("CPython", value: "Not bundled")
+                        #endif
+                        LabeledContent("JavaScriptCore", value: "System framework")
+                    }
+                    Section("Current session") {
+                        LabeledContent("Selected", value: runtimeTitle)
+                        LabeledContent("History entries", value: String(history.count))
+                        Button("Clear current runtime history") {
+                            histories[runtimeTitle] = []
+                            historyIndex = 0
+                            draft = ""
+                        }.disabled(running)
+                    }
+                    Section("Execution limitations") {
+                        Text("Run trusted code only. JavaScript has no hard execution timeout. Node.js and npm are not included. Python Stop is cooperative; native shell commands may not be interruptible.")
+                    }
+                }.navigationTitle("Runtime information")
+                    .toolbar { Button("Done") { showRuntimes = false } }
+            }
         }
         #if NATIVE_PYTHON
         .sheet(isPresented: $showScriptOptions) {
@@ -278,6 +313,7 @@ struct CommandPanel: View {
         }
         #endif
         guard !running, !input.isEmpty, beforeRun() else { return }
+        guard input.utf8.count <= 8192 else { transcript += "\nCommand exceeds 8 KiB."; return }
         if useJavaScript {
             let line = input
             if history.last != line { histories[runtimeTitle, default: []].append(line) }
