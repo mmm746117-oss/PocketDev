@@ -3,6 +3,7 @@ import SwiftUI
 struct CodeOutlineView: View {
     let source: String
     let file: URL
+    let onJump: (Int) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var symbols: [CodeIntelligence.Symbol] = []
     @State private var query = ""
@@ -14,11 +15,16 @@ struct CodeOutlineView: View {
                     if loading { ProgressView() }
                     else if symbols.isEmpty { Text("No supported declarations found.") }
                     ForEach(Array(symbols.enumerated()).filter { query.isEmpty || $0.element.name.localizedCaseInsensitiveContains(query) }, id: \.offset) { entry in
+                        Button {
+                            onJump(entry.element.line)
+                            dismiss()
+                        } label: {
                         HStack {
                             Text(entry.element.name).font(.body.monospaced())
                             Spacer()
                             Text("Line " + String(entry.element.line)).foregroundStyle(.secondary)
                         }
+                        }.buttonStyle(.plain)
                     }
                 }
                 Section("Completion candidates") {
