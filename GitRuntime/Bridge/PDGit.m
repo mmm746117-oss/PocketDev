@@ -419,3 +419,96 @@ NSString *PDGitFetch(NSURL *root, NSString *username, NSString *token, int *stat
     git_remote_free(remote); git_repository_free(repo); git_libgit2_shutdown();
     return result;
 }
+
+NSString *PDGitPull(NSURL *root, NSString *username, NSString *token, int *status) {
+    NSString *fetch = PDGitFetch(root, username, token, status);
+    if (*status) return fetch;
+    int rc = git_libgit2_init();
+    if (rc < 0) return PDGitError(rc, status);
+    git_repository *repo = NULL;
+    git_reference *head = NULL, *upstream = NULL, *updated = NULL;
+    git_object *target = NULL;
+    git_status_list *list = NULL;
+    NSString *result = nil;
+    rc = PDGitOpen(&repo, root);
+    if (!rc && git_repository_state(repo) != GIT_REPOSITORY_STATE_NONE) { rc = -1; result = @"Finish current Git operation first."; }
+    if (!rc) rc = git_repository_head(&head, repo);
+    if (!rc && !git_reference_is_branch(head)) { rc = -1; result = @"A local branch is required."; }
+    if (!rc) {
+        git_status_options options = GIT_STATUS_OPTIONS_INIT;
+        options.flags = GIT_STATUS_OPT_INCLUDE_UNTRACKED | GIT_STATUS_OPT_RECURSE_UNTRACKED_DIRS;
+        rc = git_status_list_new(&list, repo, &options);
+    }
+    if (!rc && git_status_list_entrycount(list)) { rc = -1; result = @"Commit or remove working changes before pull."; }
+    if (!rc) rc = git_branch_upstream(&upstream, head);
+    if (!rc && strncmp(git_reference_name(upstream), "refs/remotes/origin/", 20) != 0) { rc = -1; result = @"Only origin tracking branches are supported."; }
+    if (!rc) {
+        const git_oid *local = git_reference_target(head), *remote = git_reference_target(upstream);
+        if (!local || !remote) { rc = -1; result = @"Missing branch target."; }
+        else if (git_oid_equal(local, remote)) result = @"Already up to date.";
+        else {
+            int ahead = git_graph_descendant_of(repo, local, remote);
+            int behind = git_graph_descendant_of(repo, remote, local);
+            if (ahead < 0 || behind < 0) rc = ahead < 0 ? ahead : behind;
+            else if (ahead) result = @"Local branch is ahead; no pull needed.";
+            else if (!behind) { rc = -1; result = @"Branches diverged. Automatic merge refused."; }
+            else {
+                rc = git_object_lookup(&target, repo, remote, GIT_OBJECT_COMMIT);
+                if (!rc) {
+                    git_checkout_options options = GIT_CHECKOUT_OPTIONS_INIT;
+                    options.checkout_strategy = GIT_CHECKOUT_SAFE;
+                    rc = git_checkout_tree(repo, target, &options);
+                }
+                if (!rc) rc = git_reference_set_target(&updated, head, remote, "PocketDev: fast-forward pull");
+                if (!rc) result = @"Fast-forward pull completed.";
+            }
+        }
+    }
+    if (!result) result = PDGitError(rc, status);
+    *status = rc;
+    git_status_list_free(list); git_object_free(target); git_reference_free(updated);
+    git_reference_free(upstream); git_reference_free(head); git_repository_free(repo); git_libgit2_shutdown();
+    return result;
+}
+typedef struct { PDCredentials auth; BOOL rejected; } PDPushContext;
+static int PDPushCredential(git_credential **out, const char *url, const char *username, unsigned int allowed, void *payload) {
+    PDPushContext *context = payload;
+    return PDCredentialCallback(out, url, username, allowed, &context->auth);
+}
+static int PDPushStatus(const char *ref, const char *status, void *payload) {
+    if (status) ((PDPushContext *)payload)->rejected = YES;
+    return 0;
+}
+NSString *PDGitPush(NSURL *root, NSString *username, NSString *token, int *status) {
+    int rc = git_libgit2_init();
+    if (rc < 0) return PDGitError(rc, status);
+    git_repository *repo = NULL;
+    git_remote *remote = NULL;
+    git_reference *head = NULL;
+    NSString *result = nil;
+    rc = PDGitOpen(&repo, root);
+    if (!rc) rc = git_repository_head(&head, repo);
+    if (!rc && !git_reference_is_branch(head)) { rc = -1; result = @"A local branch is required."; }
+    if (!rc) rc = git_remote_lookup(&remote, repo, "origin");
+    if (!rc) {
+        const char *url = git_remote_pushurl(remote) ?: git_remote_url(remote);
+        if (!url || !PDHTTPSURL([NSString stringWithUTF8String:url])) { rc = -1; result = @"Origin must use plain HTTPS."; }
+        else {
+            PDPushContext context = {{username.UTF8String, token.UTF8String, url, NO}, NO};
+            git_push_options options = GIT_PUSH_OPTIONS_INIT;
+            options.follow_redirects = GIT_REMOTE_REDIRECT_NONE;
+            options.callbacks.credentials = PDPushCredential;
+            options.callbacks.push_update_reference = PDPushStatus;
+            options.callbacks.payload = &context;
+            NSString *spec = [NSString stringWithFormat:@"%s:%s", git_reference_name(head), git_reference_name(head)];
+            char *refspec = (char *)spec.UTF8String;
+            git_strarray refs = {&refspec, 1};
+            rc = git_remote_push(remote, &refs, &options);
+            if (!rc && context.rejected) { rc = -1; result = @"Remote rejected the push."; }
+        }
+    }
+    if (!result) result = rc < 0 ? PDGitError(rc, status) : @"Pushed current branch to origin.";
+    *status = rc;
+    git_reference_free(head); git_remote_free(remote); git_repository_free(repo); git_libgit2_shutdown();
+    return result;
+}
