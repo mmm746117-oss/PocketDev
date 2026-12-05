@@ -2,7 +2,7 @@ import Foundation
 
 final class GitService: @unchecked Sendable {
     enum Operation: Sendable {
-        case remoteProbe(String), clone(String, String, String, String), fetch(String, String), pull(String, String), push(String, String)
+        case remoteProbe(String), clone(String, String, String, String), fetch(String, String, String), pull(String, String, String), push(String, String, String)
         case diff(Bool), branches, createBranch(String), switchBranch(String), stageAll, unstageAll
         case initialize, status, stage(String), commit(name: String, email: String, message: String)
     }
@@ -24,9 +24,9 @@ final class GitService: @unchecked Sendable {
                 let output: String
                 switch operation {
                 case .clone(let url, let folder, let username, let token): output = PDGitClone(root, url, folder, username, token, &status)
-                case .pull(let username, let token): output = PDGitPull(root, username, token, &status)
-                case .push(let username, let token): output = PDGitPush(root, username, token, &status)
-                case .fetch(let username, let token): output = PDGitFetch(root, username, token, &status)
+                case .pull(let username, let token, let expectedURL): output = PDGitPull(root, username, token, expectedURL, &status)
+                case .push(let username, let token, let expectedURL): output = PDGitPush(root, username, token, expectedURL, &status)
+                case .fetch(let username, let token, let expectedURL): output = PDGitFetch(root, username, token, expectedURL, &status)
                 case .remoteProbe(let url): output = PDGitRemoteProbe(url, &status)
                 case .diff(let staged): output = PDGitDiff(root, staged, &status)
                 case .branches: output = PDGitBranches(root, &status)
