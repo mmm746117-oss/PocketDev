@@ -93,46 +93,64 @@ struct BasicCodeEditor: UIViewRepresentable {
     }
     final class Coordinator: NSObject, UITextViewDelegate {
         weak var activeView: UITextView?
+        private var completionTask: Task<Void, Never>?
+        private var candidates: [String] = []
+        private var snapshot = ""
+        private var cursor = 0
+        private var prefix = ""
         lazy var accessory: UIToolbar = {
             let bar = UIToolbar()
-            bar.items = [UIBarButtonItem(title: "Complete", style: .plain, target: self, action: #selector(complete)), UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)]
             bar.sizeToFit()
             return bar
         }()
-        @objc private func complete() {
-            guard let view = activeView, view.markedTextRange == nil, view.selectedRange.length == 0 else { return }
+        private func clearSuggestions() {
+            candidates = []
+            accessory.items = [UIBarButtonItem(title: "Suggestions", style: .plain, target: nil, action: nil)]
+            accessory.items?.first?.isEnabled = false
+        }
+        private func schedule(_ view: UITextView) {
+            completionTask?.cancel()
+            clearSuggestions()
+            guard view.isFirstResponder, view.markedTextRange == nil, view.selectedRange.length == 0, parent.language != .plain else { return }
             let source = view.text ?? ""
             let ns = source as NSString
             let end = view.selectedRange.location
-            guard end <= ns.length else { return }
+            guard end <= ns.length, source.utf8.count <= 1_048_576 else { return }
             let start = max(0, end - 128)
-            let prefix = String(ns.substring(with: NSRange(location: start, length: end - start)).reversed().prefix { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "$" }.reversed())
+            let token = String(ns.substring(with: NSRange(location: start, length: end - start)).reversed().prefix { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "$" }.reversed())
+            guard !token.isEmpty else { return }
             let language = parent.language
-            guard !prefix.isEmpty else { return }
-            Task { @MainActor in
-                let candidates = await Task.detached { CodeIntelligence.completions(prefix: prefix, symbols: CodeIntelligence.symbols(in: source, language: language), language: language) }.value
-                guard view.text == source, view.selectedRange == NSRange(location: end, length: 0), view.markedTextRange == nil else { return }
-                guard let controller = view.window?.rootViewController else { return }
-                var presenter = controller
-                while let next = presenter.presentedViewController { presenter = next }
-                let alert = UIAlertController(title: "Completions", message: candidates.isEmpty ? "No matching suggestions" : nil, preferredStyle: .actionSheet)
-                for candidate in candidates.prefix(12) {
-                    alert.addAction(UIAlertAction(title: candidate, style: .default) { _ in
-                        guard view.text == source, view.selectedRange == NSRange(location: end, length: 0) else { return }
-                        view.insertText(String(candidate.dropFirst(prefix.count)))
-                    })
+            completionTask = Task { @MainActor [weak self, weak view] in
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled else { return }
+                let matches = await Task.detached(priority: .userInitiated) {
+                    CodeIntelligence.completions(prefix: token, symbols: CodeIntelligence.symbols(in: source, language: language), language: language)
+                }.value
+                guard !Task.isCancelled, let self, let view, view.isFirstResponder, view.text == source, view.selectedRange == NSRange(location: end, length: 0), view.markedTextRange == nil else { return }
+                self.snapshot = source
+                self.cursor = end
+                self.prefix = token
+                self.candidates = Array(matches.prefix(4))
+                self.accessory.items = self.candidates.enumerated().map { index, candidate in
+                    let item = UIBarButtonItem(title: candidate, style: .plain, target: self, action: #selector(self.acceptSuggestion(_:)))
+                    item.tag = index
+                    return item
                 }
-                alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-                alert.popoverPresentationController?.sourceView = view
-                alert.popoverPresentationController?.sourceRect = view.bounds
-                presenter.present(alert, animated: true)
             }
         }
-        func textViewDidBeginEditing(_ textView: UITextView) { activeView = textView }
+        @objc private func acceptSuggestion(_ sender: UIBarButtonItem) {
+            guard let view = activeView, candidates.indices.contains(sender.tag), view.text == snapshot, view.selectedRange == NSRange(location: cursor, length: 0), view.markedTextRange == nil else { return }
+            let suffix = String(candidates[sender.tag].dropFirst(prefix.count))
+            clearSuggestions()
+            view.insertText(suffix)
+        }
+        func textViewDidBeginEditing(_ textView: UITextView) { activeView = textView; schedule(textView) }
+        func textViewDidEndEditing(_ textView: UITextView) { completionTask?.cancel(); clearSuggestions(); activeView = nil }
+        func textViewDidChangeSelection(_ textView: UITextView) { schedule(textView) }
         var lastJump: UUID?
         var parent: BasicCodeEditor
         init(_ parent: BasicCodeEditor) { self.parent = parent }
-        func textViewDidChange(_ textView: UITextView) { parent.text = textView.text }
+        func textViewDidChange(_ textView: UITextView) { parent.text = textView.text; schedule(textView) }
         func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText replacement: String) -> Bool {
             if parent.pairBrackets, parent.language != .plain, view.markedTextRange == nil, range.length == 0,
                let closing = ["(": ")", "[": "]", "{": "}"][replacement] {
