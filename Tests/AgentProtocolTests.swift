@@ -38,5 +38,7 @@ final class AgentProtocolTests: XCTestCase {
         XCTAssertNoThrow(try AgentProtocol.validateEdit(expected:"old",current:"old",replacement:"new"))
         XCTAssertTrue(AgentProtocol.preview(before:"a\nb\n",after:p.replacement).contains("- b"))
         XCTAssertTrue(AgentProtocol.preview(before:"a\nb\n",after:p.replacement).contains("+ c"))
+        let longLine = String(repeating:"x",count:400)
+        XCTAssertTrue(AgentProtocol.preview(before:"old",after:longLine).contains("Preview truncated"))
     }
 }

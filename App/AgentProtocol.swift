@@ -129,9 +129,23 @@ enum AgentProtocol {
         while first < min(a.count,b.count) && Data(a[first].utf8) == Data(b[first].utf8) { first += 1 }
         while last < min(a.count,b.count)-first && Data(a[a.count-last-1].utf8) == Data(b[b.count-last-1].utf8) { last += 1 }
         let old = a[first..<a.count-last], new = b[first..<b.count-last]
-        let lines = ["\(first) unchanged leading lines", "− \(old.count) old lines / + \(new.count) new lines"] +
-            old.prefix(80).map{"- " + String($0.prefix(300))} + new.prefix(80).map{"+ " + String($0.prefix(300))} +
-            [old.count > 80 || new.count > 80 ? "[Preview truncated — inspect full proposed file]" : "\(last) unchanged trailing lines"]
-        return String(lines.joined(separator:"\n").prefix(48000))
+        var lines: [String] = []
+        lines.append("\(first) unchanged leading lines")
+        lines.append("− \(old.count) old lines / + \(new.count) new lines")
+        for line in old.prefix(80) { lines.append("- " + String(line.prefix(300))) }
+        for line in new.prefix(80) { lines.append("+ " + String(line.prefix(300))) }
+        let truncated = old.count > 80 || new.count > 80 ||
+            old.prefix(80).contains(where: { $0.count > 300 }) ||
+            new.prefix(80).contains(where: { $0.count > 300 })
+        if truncated {
+            lines.append("[Preview truncated — inspect full proposed file]")
+        } else {
+            lines.append("\(last) unchanged trailing lines")
+        }
+        let joined = lines.joined(separator:"\n")
+        if joined.count > 48000 {
+            return String(joined.prefix(47900)) + "\n[Preview truncated — inspect full proposed file]"
+        }
+        return joined
     }
 }

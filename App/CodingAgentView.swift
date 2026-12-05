@@ -33,7 +33,9 @@ struct CodingAgentView: View {
                     SecureField("API key (session only)",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .onChange(of:key) { _,_ in consent = false }
                     TextField("Model identifier",text:$model).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .onChange(of:model) { _,_ in consent = false }
                     Stepper("Maximum output tokens: \(maxTokens)",value:$maxTokens,in:256...8192,step:256)
+                        .onChange(of:maxTokens) { _,_ in consent = false }
                     Text("API requests may incur charges or consume provider quota. No key is stored. ChatGPT subscriptions do not supply API credits.").font(.caption).foregroundStyle(.secondary)
                 }.disabled(busy)
                 Section("Task") {
@@ -41,7 +43,9 @@ struct CodingAgentView: View {
                         ForEach(AgentProtocol.Mode.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                     }.onChange(of:mode) { _,value in if value == .edit { includeFile = true }; consent = false; proposed = nil; approve = false }
                     TextEditor(text:$prompt).frame(minHeight:100)
+                        .onChange(of:prompt) { _,_ in consent = false }
                     Toggle("Include selected file (\(source.utf8.count) bytes)",isOn:$includeFile).disabled(mode == .edit)
+                        .onChange(of:includeFile) { _,_ in consent = false }
                     if includeFile { Text(path).font(.caption.monospaced()) }
                     Toggle("Authorize sending this request to provider",isOn:$consent)
                     Text("Only your task and optionally this entire file snapshot are sent. Remove secrets before sharing. No automatic file reads, shell execution or background requests.").font(.caption).foregroundStyle(.secondary)
@@ -58,6 +62,7 @@ struct CodingAgentView: View {
                         Text(proposed.explanation).textSelection(.enabled)
                         Text(AgentProtocol.preview(before:source,after:proposed.replacement)).font(.caption.monospaced()).textSelection(.enabled)
                         Toggle("Show complete proposed file",isOn:$showFull)
+                            .onChange(of:showFull) { _,_ in approve = false }
                         if showFull { Text(proposed.replacement.isEmpty ? "(empty file)" : proposed.replacement).font(.caption.monospaced()).textSelection(.enabled) }
                         Toggle("I reviewed the complete replacement",isOn:$approve)
                         Button("Apply to editor (not saved yet)") {
