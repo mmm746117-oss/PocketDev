@@ -384,6 +384,15 @@ enum DiagnosticSuite {
             try require((try ProjectLibrary.names(documents:docs)).count==2,"Project enumeration failure")
             return "Separate project roots and no-overwrite import verified; default workspace retained."
         })
+        results.append(await check("Editor find, replace and UTF-16 navigation") {
+            let source="😀 cat CAT scatter\r\ncat\n"
+            let options=EditorFind.Options(wholeWord:true)
+            let hits=try EditorFind.search(source,query:"cat",options:options).hits
+            let replaced=try EditorFind.replace(source,query:"cat",options:options,replacement:"dog")
+            try require(hits.map(\.range.location)==[3,7,20] && replaced=="😀 dog dog scatter\r\ndog\n","Find or replacement mismatch")
+            try require(EditorFind.lineOffset(source,line:2)==20,"CRLF line offset mismatch")
+            return "Whole-word search, case matching, UTF-16 ranges, replacement and CRLF navigation verified."
+        })
         return results
     }
 }

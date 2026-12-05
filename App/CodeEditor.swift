@@ -352,8 +352,13 @@ struct EditorJump {
     let id = UUID()
     let line: Int
     var offset: Int? = nil
+    var length: Int = 0
     func range(in text: String) -> NSRange? {
-        if let offset { return offset >= 0 && offset <= text.utf16.count ? NSRange(location:offset,length:0) : nil }
+        if let offset {
+            guard offset>=0,length>=0,offset<=text.utf16.count,length<=text.utf16.count-offset else{return nil}
+            let range=NSRange(location:offset,length:length)
+            return Range(range,in:text) != nil ? range:nil
+        }
         return Self.range(in:text,line:line)
     }
     static func range(in text: String, line: Int) -> NSRange? {

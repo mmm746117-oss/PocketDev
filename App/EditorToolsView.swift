@@ -1,0 +1,95 @@
+import SwiftUI
+
+struct EditorFindView: View {
+    let snapshot: String
+    let path: String
+    let jump: (EditorFind.Hit) -> Bool
+    let apply: (String) -> Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var replacement = ""
+    @State private var options = EditorFind.Options()
+    @State private var matches: [EditorFind.Hit] = []
+    @State private var limited = false
+    @State private var status = ""
+    @State private var busy = false
+    @State private var candidate: String?
+    @State private var task: Task<Void,Never>?
+    @State private var revision = UUID()
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section(path) {
+                    TextField("Find",text:$query).autocorrectionDisabled().textInputAutocapitalization(.never)
+                    Toggle("Match case",isOn:$options.caseSensitive)
+                    Toggle("Whole word",isOn:$options.wholeWord)
+                    Toggle("Regular expression",isOn:$options.regex)
+                    TextField("Replace with",text:$replacement).autocorrectionDisabled().textInputAutocapitalization(.never)
+                    if options.regex {Text("Capture groups: $1, $2… · Empty matches are ignored.").font(.caption)}
+                    HStack {
+                        Button("Find"){search()}.disabled(query.isEmpty || busy)
+                        Spacer()
+                        Button("Preview replace all"){prepare(nil)}.disabled(matches.isEmpty || limited || busy)
+                    }.buttonStyle(.borderless)
+                }
+                if !status.isEmpty {Text(status).font(.caption)}
+                if busy {ProgressView();Button("Cancel",role:.cancel){invalidate()}}
+                if let candidate {
+                    Section("Review replacement") {
+                        Text(AgentProtocol.preview(before:snapshot,after:candidate)).font(.caption.monospaced()).textSelection(.enabled)
+                        DisclosureGroup("Complete result"){Text(candidate).font(.caption.monospaced()).textSelection(.enabled)}
+                        Button("Apply to editor"){if apply(candidate){dismiss()}else{status="File changed. Reopen Find and Replace.";self.candidate=nil}}
+                        Button("Discard preview",role:.cancel){self.candidate=nil}
+                    }
+                }
+                Section("Matches (\(matches.count)\(limited ? "+" : ""))") {
+                    ForEach(matches){hit in
+                        VStack(alignment:.leading,spacing:4){
+                            Button {if jump(hit){dismiss()}else{status="File changed. Reopen search."}} label:{
+                                VStack(alignment:.leading){Text("Line \(hit.line)").font(.caption).foregroundStyle(.secondary);Text(hit.preview).font(.caption.monospaced()).lineLimit(2)}
+                            }.buttonStyle(.borderless)
+                            Button("Preview replacement here"){prepare(hit.range)}.font(.caption).buttonStyle(.borderless).disabled(busy)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Find and Replace")
+            .toolbar{Button("Done"){invalidate();dismiss()}}
+            .onChange(of:query){_,_ in invalidate()}
+            .onChange(of:options){_,_ in invalidate()}
+            .onChange(of:replacement){_,_ in candidate=nil}
+            .onDisappear{task?.cancel()}
+        }
+    }
+    private func invalidate(){
+        task?.cancel();revision=UUID();busy=false;matches=[];limited=false;candidate=nil;status=""
+    }
+    private func search(){
+        invalidate()
+        let q=query,settings=options,source=snapshot,id=revision
+        busy=true
+        task=Task{@MainActor in
+            let work=Task.detached(priority:.userInitiated){try EditorFind.search(source,query:q,options:settings)}
+            do{
+                let result=try await withTaskCancellationHandler{try await work.value} onCancel:{work.cancel()}
+                guard !Task.isCancelled,revision==id else{return}
+                matches=result.hits;limited=result.limited;status=result.limited ? "Match limit reached. Narrow your search.":"\(matches.count) matches"
+            }catch{if revision==id && !Task.isCancelled{status=error.localizedDescription}}
+            if revision==id {busy=false}
+        }
+    }
+    private func prepare(_ range:NSRange?){
+        guard !busy else{return}
+        let q=query,settings=options,source=snapshot,value=replacement,id=revision
+        busy=true;candidate=nil
+        task=Task{@MainActor in
+            let work=Task.detached(priority:.userInitiated){try EditorFind.replace(source,query:q,options:settings,replacement:value,only:range)}
+            do{
+                let result=try await withTaskCancellationHandler{try await work.value} onCancel:{work.cancel()}
+                guard !Task.isCancelled,revision==id,replacement==value else{if revision==id{busy=false};return}
+                candidate=result
+            }catch{if revision==id && !Task.isCancelled{status=error.localizedDescription}}
+            if revision==id {busy=false}
+        }
+    }
+}

@@ -20,6 +20,11 @@ struct WorkspaceView: View {
     let documents:URL
     let switchProject:(String)->Void
     @State private var showProjects=false
+    @State private var showFind=false
+    @State private var findSnapshot=""
+    @State private var findFile:URL?
+    @State private var showGoTo=false
+    @State private var lineInput=""
     @State private var showPalette=false
     @State private var pendingPaletteAction:CommandPaletteView.Action?
     @State private var showImport=false
@@ -148,6 +153,22 @@ struct WorkspaceView: View {
         }
         .sheet(isPresented:$showCompactChat) { NavigationStack { chatPane.navigationTitle("AI Chat").toolbar{Button("Done"){showCompactChat=false}} } }
         .sheet(isPresented:$showQuickOpen) { QuickOpenView(paths:files.map{relativeName($0)},open:openPath) }
+        .sheet(isPresented:$showFind){
+            if let file=findFile {
+                EditorFindView(snapshot:findSnapshot,path:relativeName(file),jump:{hit in
+                    guard loaded==file,selected==file,Data(source.utf8)==Data(findSnapshot.utf8) else{return false}
+                    preview=false;editorJump=EditorJump(line:hit.line,offset:hit.range.location,length:hit.range.length);return true
+                },apply:{replacement in
+                    guard loaded==file,selected==file,Data(source.utf8)==Data(findSnapshot.utf8) else{return false}
+                    source=replacement;cursorOffset=0;editorJump=EditorJump(line:1);return true
+                })
+            }
+        }
+        .alert("Go to line",isPresented:$showGoTo){
+            TextField("Line number",text:$lineInput).keyboardType(.numberPad)
+            Button("Go"){if let line=Int(lineInput),let offset=EditorFind.lineOffset(source,line:line){preview=false;editorJump=EditorJump(line:line,offset:offset)}else{error="Line does not exist."}}
+            Button("Cancel",role:.cancel){}
+        }
         .sheet(isPresented:$showProjects){ProjectLibraryView(documents:documents,current:projectName,open:openProject)}
         .sheet(isPresented:$showPalette,onDismiss:{let action=pendingPaletteAction;pendingPaletteAction=nil;action?.perform()}){CommandPaletteView(actions:commands,select:{pendingPaletteAction=$0;showPalette=false})}
         .fileImporter(isPresented:$showImport,allowedContentTypes:[.item]){result in
@@ -346,11 +367,14 @@ struct WorkspaceView: View {
                         Text(selected.lastPathComponent + (source != original ? " •" : "")).font(.headline).lineLimit(1).truncationMode(.middle)
                         Spacer()
                         Button(action:toggleChat) {Image(systemName:"bubble.left.and.bubble.right").accessibilityLabel("AI Chat")}.keyboardShortcut("i",modifiers:[.command,.shift])
+                        Button{openFind()}label:{Image(systemName:"magnifyingglass").accessibilityLabel("Find and replace")}.keyboardShortcut("f",modifiers:.command).disabled(loaded != selected || selected.pathExtension.lowercased()=="wasm")
                         Menu("Editor") {
                             Button(showCommands ? "Hide commands" : "Show commands") { showCommands.toggle() }
                             Toggle("Runestone", isOn: $advancedEditor)
                             Toggle("Continue indentation", isOn: $smartIndent)
                             Toggle("Pair brackets", isOn: $pairBrackets)
+                            Button("Find and Replace"){openFind()}.disabled(loaded != selected || selected.pathExtension.lowercased()=="wasm")
+                            Button("Go to line"){lineInput="";showGoTo=true}.disabled(loaded != selected || selected.pathExtension.lowercased()=="wasm")
                             Button("Code outline") { showOutline = true }.disabled(loaded != selected)
                             Button("Inspect symbol") { showInspection = true }.disabled(loaded != selected || preview)
                             Button("Live language intelligence…") { showLiveIntelligence = true }.disabled(loaded != selected || preview || CodeIntelligence.Language.detect(selected) == .plain)
@@ -395,7 +419,8 @@ struct WorkspaceView: View {
                         Text(relativeName(selected)).lineLimit(1)
                         Spacer()
                         Text(CodeIntelligence.Language.detect(selected).rawValue.uppercased())
-                        Text("Ln "+String(source.utf16.prefix(max(0,min(cursorOffset,source.utf16.count))).filter{$0==10}.count+1))
+                        let position=EditorFind.position(source,offset:cursorOffset)
+                        Text("Ln \(position.line), Col \(position.column)")
                         Text(source != original ? "Unsaved":"Saved")
                     }.font(.caption2).foregroundStyle(.secondary).padding(6).background(.bar)
                 }
@@ -407,6 +432,10 @@ struct WorkspaceView: View {
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }
+    }
+    private func openFind(){
+        guard let loaded,loaded==selected,loaded.pathExtension.lowercased() != "wasm" else{return}
+        findSnapshot=source;findFile=loaded;showFind=true
     }
     private var commands:[CommandPaletteView.Action] {
         var items:[CommandPaletteView.Action]=[
@@ -427,6 +456,8 @@ struct WorkspaceView: View {
         items.append(.init("Source Control","arrow.triangle.branch"){if save(){showGit=true}})
         #endif
         if loaded != nil {
+            items.append(.init("Find and Replace","magnifyingglass","⌘F"){openFind()})
+            items.append(.init("Go to line","number"){lineInput="";showGoTo=true})
             items.append(.init("Code outline","list.bullet.indent"){showOutline=true})
             items.append(.init("Inspect symbol","scope"){showInspection=true})
         }
