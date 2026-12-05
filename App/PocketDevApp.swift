@@ -16,6 +16,10 @@ struct WorkspaceView: View {
     @State private var showDiagnostics = false
     @State private var showOutline = false
     @State private var showSearch = false
+    @State private var showSymbols = false
+    @State private var indexRevision = UUID()
+    @State private var indexStatus = "Index pending"
+    private var indexDatabase: URL { WorkspaceIndex.cacheURL() }
     @State private var pendingSearchJump: WorkspaceSearch.Match?
     @State private var editorJump: EditorJump?
     @AppStorage("smartIndent") private var smartIndent = true
@@ -65,6 +69,7 @@ struct WorkspaceView: View {
                             Toggle("Continue indentation", isOn: $smartIndent)
                             Toggle("Pair brackets", isOn: $pairBrackets)
                             Button("Code outline") { showOutline = true }.disabled(loaded != selected)
+                            Button("Workspace symbols") { if save() { showSymbols = true } }
                         }
                         Button("Save") { _ = save() }.disabled(loaded != selected)
                         if ["html", "htm"].contains(selected.pathExtension.lowercased()) {
@@ -73,8 +78,8 @@ struct WorkspaceView: View {
                     }.padding()
                     if preview { WebPreview(file: selected, root: root) }
                     else if loaded == selected {
-                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected)).id(selected) }
-                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected)).id(selected) }
+                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected)).id(selected) }
+                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected)).id(selected) }
                     }
                 }
             } else { ContentUnavailableView("Select a file", systemImage: "doc.text") }
@@ -101,7 +106,6 @@ struct WorkspaceView: View {
             WorkspaceSearchView(root: root) { match in
                 guard save() else { return }
                 preview = false
-                advancedEditor = false
                 if selected == match.file { editorJump = EditorJump(line: match.line) }
                 else { pendingSearchJump = match; selected = match.file }
             }
@@ -110,11 +114,36 @@ struct WorkspaceView: View {
         .sheet(isPresented: $showOutline) {
             if let loaded { CodeOutlineView(source: source, file: loaded) { line in
                 preview = false
-                advancedEditor = false
                 editorJump = EditorJump(line: line)
             } }
         }
+        .sheet(isPresented: $showSymbols) {
+            WorkspaceSymbolsView(database: indexDatabase, status: indexStatus) { declaration in
+                guard save() else { return }
+                let file = root.appendingPathComponent(declaration.path).standardizedFileURL
+                guard (try? WorkspaceFiles.safeFile(root: root, file: file)) == true,
+                      (try? file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false else {
+                    error = "Declaration file is no longer available."; return
+                }
+                preview = false
+                if selected == file { editorJump = EditorJump(line: declaration.line) }
+                else {
+                    pendingSearchJump = WorkspaceSearch.Match(file: file, line: declaration.line, preview: declaration.name)
+                    selected = file
+                }
+            }
+        }
         .task { refresh() }
+        .task(id: indexRevision) {
+            do {
+                try await Task.sleep(nanoseconds: 350_000_000)
+                let stats = try await WorkspaceIndexService.shared.refresh(root: root, database: indexDatabase)
+                try Task.checkCancellation()
+                indexStatus = "\(stats.files) files · \(stats.parsed) updated · \(stats.reused) reused" + (stats.limited ? " · limits reached" : "") + (stats.trigram ? " · FTS5 trigram" : stats.fts5 ? " · FTS5" : " · SQLite fallback")
+            } catch is CancellationError {} catch {
+                if !Task.isCancelled { indexStatus = "Index unavailable; local completion remains active" }
+            }
+        }
         .onChange(of: selected) { old, new in
             editorJump = nil
             loaded = nil
@@ -148,6 +177,7 @@ struct WorkspaceView: View {
         do {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             files = try WorkspaceFiles.list(root: root)
+            indexRevision = UUID()
         } catch { self.error = error.localizedDescription }
     }
     private func create() {
@@ -176,6 +206,7 @@ struct WorkspaceView: View {
             }
             try source.write(to: loaded, atomically: true, encoding: .utf8)
             original = source
+            indexRevision = UUID()
             return true
         } catch { self.error = error.localizedDescription; return false }
     }

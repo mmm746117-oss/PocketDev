@@ -13,6 +13,9 @@ import TreeSitterJSONRunestone
 struct CodeEditor: UIViewRepresentable {
     @Binding var text: String
     var language: CodeIntelligence.Language = .plain
+    var jump: EditorJump? = nil
+    var indexDatabase: URL? = nil
+    var relativePath = ""
     private var grammar: TreeSitterLanguage? {
         switch language {
         case .python: return .python
@@ -29,9 +32,9 @@ struct CodeEditor: UIViewRepresentable {
     }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UIView {
-        let container = UIView()
+        let container = CompletionHost()
         container.clipsToBounds = true
-        let view = Runestone.TextView()
+        let view = CompletionTextView()
         if let grammar {
             view.setState(TextViewState(text: text, theme: DefaultTheme(), language: grammar))
         } else { view.text = text }
@@ -53,12 +56,43 @@ struct CodeEditor: UIViewRepresentable {
         container.addSubview(bar)
         context.coordinator.host = container
         context.coordinator.activeView = view
+        container.coordinator = context.coordinator
+        view.onLayout = { [weak coordinator = context.coordinator, weak view] in
+            if let view { coordinator?.positionSuggestions(view) }
+        }
         return container
     }
     func updateUIView(_ container: UIView, context: Context) {
         guard let view = context.coordinator.activeView else { return }
         context.coordinator.parent = self
         if view.text != text { view.text = text }
+        if let jump, context.coordinator.lastJump != jump.id {
+            context.coordinator.lastJump = jump.id
+            if let range = EditorJump.range(in: text, line: jump.line) {
+                view.selectedRange = range
+                view.scrollRangeToVisible(range)
+            }
+        }
+    }
+    final class CompletionTextView: Runestone.TextView {
+        var onLayout: (() -> Void)?
+        override func layoutSubviews() { super.layoutSubviews(); onLayout?() }
+    }
+    final class CompletionHost: UIView {
+        weak var coordinator: Coordinator?
+        override var keyCommands: [UIKeyCommand]? {
+            guard coordinator?.menuVisible == true else { return super.keyCommands }
+            return [UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow, "\r", UIKeyCommand.inputEscape].map { input in
+                let command = UIKeyCommand(input: input, modifierFlags: [], action: #selector(handleKey(_:)))
+                command.wantsPriorityOverSystemBehavior = true
+                return command
+            }
+        }
+        @objc private func handleKey(_ command: UIKeyCommand) { coordinator?.handleKey(command.input ?? "") }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if let view = coordinator?.activeView { coordinator?.positionSuggestions(view) }
+        }
     }
     final class Coordinator: NSObject, TextViewDelegate {
         var parent: CodeEditor
@@ -69,6 +103,9 @@ struct CodeEditor: UIViewRepresentable {
         private var snapshot = ""
         private var cursor = 0
         private var prefix = ""
+        var lastJump: UUID?
+        private var highlighted = 0
+        var menuVisible: Bool { !accessory.isHidden && !candidates.isEmpty }
         lazy var accessory: UIStackView = {
             let bar = UIStackView()
             bar.axis = .vertical
@@ -109,12 +146,19 @@ struct CodeEditor: UIViewRepresentable {
             task = Task { @MainActor [weak self, weak view] in
                 try? await Task.sleep(nanoseconds: 150_000_000)
                 guard !Task.isCancelled else { return }
-                let matches = await Task.detached(priority: .userInitiated) {
-                    CodeIntelligence.completions(prefix: token, symbols: CodeIntelligence.symbols(in: source, language: language), language: language)
+                let local = await Task.detached(priority: .userInitiated) {
+                    CodeIntelligence.symbols(in: source, language: language)
                 }.value
+                guard !Task.isCancelled, let owner = self else { return }
+                let external: [String]
+                if let database = owner.parent.indexDatabase {
+                    external = await WorkspaceIndexService.shared.completions(database: database, prefix: token, language: language, excluding: owner.parent.relativePath)
+                } else { external = [] }
+                let matches = CodeIntelligence.completions(prefix: token, symbols: local, language: language, workspace: external)
                 guard !Task.isCancelled, let self, let view, self.focused(view), view.text == source, view.selectedRange == NSRange(location: end, length: 0), view.markedTextRange == nil else { return }
                 self.snapshot = source; self.cursor = end; self.prefix = token
-                self.candidates = Array(matches.prefix(4))
+                self.candidates = Array(matches.prefix(6))
+                self.highlighted = 0
                 self.accessory.isHidden = self.candidates.isEmpty
                 self.clearRows()
                 for (index, candidate) in self.candidates.enumerated() {
@@ -130,15 +174,17 @@ struct CodeEditor: UIViewRepresentable {
                     button.addTarget(self, action: #selector(self.accept(_:)), for: .touchUpInside)
                     self.accessory.addArrangedSubview(button)
                 }
+                self.updateHighlight()
                 self.positionSuggestions(view)
             }
         }
-        private func positionSuggestions(_ view: Runestone.TextView) {
+        func positionSuggestions(_ view: Runestone.TextView) {
             guard let host, !candidates.isEmpty, let selection = view.selectedTextRange else { accessory.isHidden = true; return }
             let caret = view.convert(view.caretRect(for: selection.end), to: host)
             guard !caret.isNull, !caret.isInfinite, host.bounds.intersects(caret.insetBy(dx: -2, dy: -2)) else { accessory.isHidden = true; return }
             let width = min(host.bounds.width, 260)
             let height: CGFloat = CGFloat(candidates.count) * 38
+            guard height <= host.bounds.height, width > 0 else { accessory.isHidden = true; return }
             let x = max(0, min(caret.minX, host.bounds.width - width))
             let y = caret.maxY + height + 4 <= host.bounds.height ? caret.maxY + 4 : max(0, caret.minY - height - 4)
             accessory.frame = CGRect(x: x, y: y, width: width, height: height)
@@ -146,9 +192,23 @@ struct CodeEditor: UIViewRepresentable {
             accessory.clipsToBounds = true
             accessory.isHidden = false
         }
-        @objc private func accept(_ item: UIButton) {
-            guard let view = activeView, candidates.indices.contains(item.tag), view.text == snapshot, view.selectedRange == NSRange(location: cursor, length: 0), view.markedTextRange == nil else { return }
-            let suffix = String(candidates[item.tag].dropFirst(prefix.count))
+        private func updateHighlight() {
+            for (index, row) in accessory.arrangedSubviews.enumerated() { row.backgroundColor = index == highlighted ? UIColor.tertiarySystemFill : .clear }
+        }
+        func handleKey(_ input: String) {
+            guard menuVisible else { return }
+            switch input {
+            case UIKeyCommand.inputUpArrow: highlighted = max(0, highlighted - 1); updateHighlight()
+            case UIKeyCommand.inputDownArrow: highlighted = min(candidates.count - 1, highlighted + 1); updateHighlight()
+            case "\r": acceptIndex(highlighted)
+            case UIKeyCommand.inputEscape: task?.cancel(); candidates = []; clearRows(); accessory.isHidden = true
+            default: break
+            }
+        }
+        @objc private func accept(_ item: UIButton) { acceptIndex(item.tag) }
+        private func acceptIndex(_ index: Int) {
+            guard let view = activeView, candidates.indices.contains(index), view.text == snapshot, view.selectedRange == NSRange(location: cursor, length: 0), view.markedTextRange == nil else { return }
+            let suffix = String(candidates[index].dropFirst(prefix.count))
             candidates = []; clearRows(); accessory.isHidden = true
             view.insertText(suffix)
         }
@@ -161,6 +221,8 @@ struct BasicCodeEditor: UIViewRepresentable {
     var smartIndent = true
     var pairBrackets = true
     var language: CodeIntelligence.Language = .plain
+    var indexDatabase: URL? = nil
+    var relativePath = ""
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
@@ -218,9 +280,15 @@ struct BasicCodeEditor: UIViewRepresentable {
             completionTask = Task { @MainActor [weak self, weak view] in
                 try? await Task.sleep(nanoseconds: 150_000_000)
                 guard !Task.isCancelled else { return }
-                let matches = await Task.detached(priority: .userInitiated) {
-                    CodeIntelligence.completions(prefix: token, symbols: CodeIntelligence.symbols(in: source, language: language), language: language)
+                let local = await Task.detached(priority: .userInitiated) {
+                    CodeIntelligence.symbols(in: source, language: language)
                 }.value
+                guard !Task.isCancelled, let owner = self else { return }
+                let external: [String]
+                if let database = owner.parent.indexDatabase {
+                    external = await WorkspaceIndexService.shared.completions(database: database, prefix: token, language: language, excluding: owner.parent.relativePath)
+                } else { external = [] }
+                let matches = CodeIntelligence.completions(prefix: token, symbols: local, language: language, workspace: external)
                 guard !Task.isCancelled, let self, let view, view.isFirstResponder, view.text == source, view.selectedRange == NSRange(location: end, length: 0), view.markedTextRange == nil else { return }
                 self.snapshot = source
                 self.cursor = end

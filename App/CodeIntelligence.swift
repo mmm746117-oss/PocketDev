@@ -45,7 +45,7 @@ enum CodeIntelligence {
         }
         return result
     }
-    static func completions(prefix: String, symbols: [Symbol], language: Language) -> [String] {
+    static func completions(prefix: String, symbols: [Symbol], language: Language, workspace: [String] = []) -> [String] {
         guard !prefix.isEmpty, prefix.count <= 128 else { return [] }
         let keywords: [String]
         switch language {
@@ -56,7 +56,7 @@ enum CodeIntelligence {
         default: keywords = []
         }
         var seen = Set<String>()
-        let ranked = symbols.map(\.name).sorted() + keywords.sorted()
+        let ranked = symbols.map(\.name).sorted() + workspace.sorted() + keywords.sorted()
         return Array(ranked.filter { $0.hasPrefix(prefix) && $0 != prefix && seen.insert($0).inserted }.prefix(30))
     }
 }

@@ -218,6 +218,35 @@ enum DiagnosticSuite {
             try require(EditorJump.range(in: "Needle\r\nother\r\nneedle\n", line: 3)?.location == 15, "CRLF navigation failed")
             return "Cross-file search, case matching, generated directory exclusion and CRLF line navigation verified."
         })
+        results.append(await check("Persistent workspace symbol index") {
+            let fixture = root.appendingPathComponent("index-fixture", isDirectory: true)
+            let database = root.appendingPathComponent(".diagnostic-index/symbols.sqlite")
+            let first = try WorkspaceFiles.create(root: fixture, path: "a.py")
+            let second = try WorkspaceFiles.create(root: fixture, path: "b.py")
+            let excluded = try WorkspaceFiles.create(root: fixture, path: "node_modules/excluded.py")
+            try Data("def process():\r\n    pass\r\n".utf8).write(to: first)
+            try Data("def project():\n    pass\n".utf8).write(to: second)
+            try Data("def prohibited(): pass".utf8).write(to: excluded)
+            let t0 = Date()
+            let cold = try await WorkspaceIndexService.shared.refresh(root: fixture, database: database)
+            let coldMS = Date().timeIntervalSince(t0) * 1000
+            let t1 = Date()
+            let warm = try await WorkspaceIndexService.shared.refresh(root: fixture, database: database)
+            let warmMS = Date().timeIntervalSince(t1) * 1000
+            try require(cold.parsed == 2 && warm.parsed == 0 && warm.reused == 2, "Incremental reuse failed")
+            let candidates = try WorkspaceIndex.completions(database: database, prefix: "pr", language: .python, excluding: "a.py")
+            try require(candidates == ["project"], "Cross-file prefix/exclusion failed: " + candidates.joined(separator: ","))
+            let found = try WorkspaceIndex.declarations(database: database, query: "cess")
+            try require(found.count == 1 && found.first?.path == "a.py" && found.first?.line == 1, "Persistent declaration lookup failed")
+            let ranked = CodeIntelligence.completions(prefix: "pr", symbols: [.init(name: "process", line: 1)], language: .python, workspace: ["project","process"])
+            try require(ranked == ["process","project","print"], "Ranking/deduplication failed")
+            try Data("def updated(): pass\n".utf8).write(to: first, options: .atomic)
+            try FileManager.default.removeItem(at: second)
+            let changed = try await WorkspaceIndexService.shared.refresh(root: fixture, database: database)
+            let current = try WorkspaceIndex.declarations(database: database, query: "")
+            try require(changed.parsed == 1 && changed.removed == 1 && current.map(\.name) == ["updated"], "Update/deletion failed")
+            return String(format: "2 files; cold %.1f ms, unchanged %.1f ms; reuse, ranking, persistence, exclusion and deletion passed. FTS5=%@, trigram=%@", coldMS, warmMS, cold.fts5 ? "yes" : "no", cold.trigram ? "yes" : "no")
+        })
         return results
     }
 }
