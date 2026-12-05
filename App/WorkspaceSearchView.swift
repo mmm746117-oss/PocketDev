@@ -11,9 +11,20 @@ struct WorkspaceSearchView: View {
     @State private var busy = false
     @State private var error: String?
     private struct Request: Equatable { let query: String; let caseSensitive: Bool }
+    private func relativePath(_ file: URL) -> String {
+        let base = root.resolvingSymlinksInPath().standardizedFileURL.path + "/"
+        let path = file.resolvingSymlinksInPath().standardizedFileURL.path
+        return path.hasPrefix(base) ? String(path.dropFirst(base.count)) : file.lastPathComponent
+    }
     var body: some View {
         NavigationStack {
-            List {
+            VStack(spacing: 0) {
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search source files", text: $query).autocorrectionDisabled().textInputAutocapitalization(.never)
+                    if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.accessibilityLabel("Clear search") }
+                }.padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12)).padding(.horizontal).padding(.vertical, 8)
+                List {
                 Toggle("Match case", isOn: $caseSensitive)
                 if busy { ProgressView("Searching…") }
                 if let error { Text(error).foregroundStyle(.red) }
@@ -25,14 +36,15 @@ struct WorkspaceSearchView: View {
                         dismiss()
                     } label: {
                         VStack(alignment: .leading) {
-                            Text(match.file.path.replacingOccurrences(of: root.path + "/", with: "") + ":\(match.line)").font(.caption)
+                            Text(relativePath(match.file) + ":\(match.line)").font(.caption)
                             Text(match.preview).font(.system(.body, design: .monospaced)).lineLimit(2)
                         }
                     }
                 }
             }
+            }
             .navigationTitle("Workspace search")
-            .searchable(text: $query, prompt: "Search source files")
+
             .toolbar { Button("Done") { dismiss() } }
             .task(id: Request(query: query, caseSensitive: caseSensitive)) {
                 matches = []; limited = false; error = nil; busy = false
