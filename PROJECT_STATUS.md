@@ -230,3 +230,5 @@ Device screenshots show Runestone dark theme readable but no suggestion for pr. 
 Latest screenshot still no Runestone suggestions. Candidate fix recognizes descendant first responder (Runestone internal text input), defers text-change scheduling one main queue turn, moves suggestion toolbar above editor to avoid keyboard occlusion. Root cause not verified against upstream; build/device verification pending.
 
 Device screenshot confirms Runestone automatic print suggestion for pr after focus/deferred scheduling and top toolbar fix. Insertion and multiple candidates not yet verified. User asks about process candidate; explain current-file declarations versus Python builtins. Next cursor popup and cross-file index.
+
+User confirms process declaration appears alongside built-in completion. Candidate caret-anchored Runestone overlay replaces top toolbar layout with non-reflowing sibling view, clamped to editor bounds. Still horizontal toolbar, not full vertical dropdown; scrolling/keyboard occlusion and insertion require device checks. Compile gate pending. Next persistent indexing.
