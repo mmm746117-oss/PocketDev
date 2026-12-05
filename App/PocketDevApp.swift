@@ -14,6 +14,7 @@ struct WorkspaceView: View {
     @State private var preview = false
     @State private var showCommands = false
     @State private var showDiagnostics = false
+    @State private var showOutline = false
     #if NATIVE_GIT
     @State private var showGit = false
     #endif
@@ -53,7 +54,10 @@ struct WorkspaceView: View {
                     HStack {
                         Text(selected.lastPathComponent + (source != original ? " •" : "")).font(.headline)
                         Spacer()
-                        Menu("Editor") { Toggle("Runestone", isOn: $advancedEditor) }
+                        Menu("Editor") {
+                            Toggle("Runestone", isOn: $advancedEditor)
+                            Button("Code outline") { showOutline = true }.disabled(loaded != selected)
+                        }
                         Button("Save") { _ = save() }.disabled(loaded != selected)
                         if ["html", "htm"].contains(selected.pathExtension.lowercased()) {
                             Button(preview ? "Editor" : "Preview") { if save() { preview.toggle() } }.disabled(loaded != selected)
@@ -86,6 +90,9 @@ struct WorkspaceView: View {
         }
         #endif
         .sheet(isPresented: $showDiagnostics) { DiagnosticsView() }
+        .sheet(isPresented: $showOutline) {
+            if let loaded { CodeOutlineView(source: source, file: loaded) }
+        }
         .task { refresh() }
         .onChange(of: selected) { old, new in
             loaded = nil
