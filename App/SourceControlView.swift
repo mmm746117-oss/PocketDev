@@ -68,6 +68,8 @@ struct SourceControlView: View {
                     TextField("Git username (optional for public repositories)", text: $remoteUsername).textInputAutocapitalization(.never).autocorrectionDisabled()
                     SecureField("Access token (session only)", text: $remoteToken).textInputAutocapitalization(.never).autocorrectionDisabled()
                     Button("Clear credentials") { remoteToken = ""; remoteUsername = "" }.disabled(busy)
+                    Button("Show origin") { run(.origin) }.disabled(busy)
+                    Button("Add origin (new only)") { run(.addOrigin(remoteURL)) }.disabled(busy || remoteURL.isEmpty)
                     Button("Check connection") { run(.remoteProbe(remoteURL)) }.disabled(busy || remoteURL.isEmpty)
                     TextField("New clone folder", text: $cloneFolder).textInputAutocapitalization(.never).autocorrectionDisabled()
                     Button("Clone into workspace") { run(.clone(remoteURL, cloneFolder, remoteUsername, remoteToken)) }.disabled(busy || remoteURL.isEmpty || cloneFolder.isEmpty)
