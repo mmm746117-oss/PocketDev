@@ -10,4 +10,5 @@ NSString *PDGitCreateBranch(NSURL *root, NSString *name, int *status);
 NSString *PDGitSwitchBranch(NSURL *root, NSString *name, int *status);
 NSString *PDGitStageAll(NSURL *root, int *status);
 NSString *PDGitUnstageAll(NSURL *root, int *status);
+NSString *PDGitRemoteProbe(NSString *url, int *status);
 NS_ASSUME_NONNULL_END
