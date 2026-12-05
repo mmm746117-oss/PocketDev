@@ -100,20 +100,61 @@ jobs:
           xcodebuild -version
           swift --version
       - run: brew install xcodegen
+      - name: Native toolchain cache identity
+        id: native_toolchain
+        run: |
+          echo "apple=$( { xcodebuild -version; xcrun --sdk iphoneos --show-sdk-version; xcrun clang --version; cmake --version; } | shasum -a 256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "rust=$(rustc -Vv | shasum -a 256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        if: inputs.native_python || inputs.native_git || github.event_name == 'push'
+        with:
+          path: .cache/pocketdev/python.tar.gz
+          key: pd-python-archive-v1-${{ hashFiles('PythonRuntime/dependency.json') }}
       - name: Prepare pinned Python runtime
         if: inputs.native_python || (inputs.native_git || github.event_name == 'push')
+        env:
+          POCKETDEV_PYTHON_ARCHIVE: .cache/pocketdev/python.tar.gz
         run: python3 Scripts/fetch_python.py
+      - uses: actions/cache@v4
+        id: git_cache
+        if: inputs.native_git || github.event_name == 'push'
+        with:
+          path: GitRuntime/Prepared
+          key: pd-git-ios-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.native_toolchain.outputs.apple }}-${{ hashFiles('Scripts/build_git_ios.sh') }}
       - name: Prepare pinned Git runtime
-        if: (inputs.native_git || github.event_name == 'push')
-        run: bash Scripts/build_git_ios.sh
+        if: inputs.native_git || github.event_name == 'push'
+        run: |
+          if [ '${{ steps.git_cache.outputs.cache-hit }}' = 'true' ] &&
+             test "$(cat GitRuntime/Prepared/source-commit.txt)" = "0060d9cf5666f015b1067129bd874c6cc4c9c7ac" &&
+             test -f GitRuntime/Prepared/include/git2.h &&
+             test -f GitRuntime/Prepared/COPYING &&
+             xcrun lipo GitRuntime/Prepared/libgit2.a -verify_arch arm64; then
+            echo "Using exact-key native Git cache"
+          else
+            rm -rf GitRuntime/Prepared
+            bash Scripts/build_git_ios.sh
+          fi
       - uses: actions/download-artifact@v4
         if: (inputs.native_git || github.event_name == 'push')
         with:
           name: PocketDev-Wasm-dependency-lock
           path: WasmRuntime
+      - uses: actions/cache@v4
+        id: wasm_cache
+        if: inputs.native_git || github.event_name == 'push'
+        with:
+          path: WasmRuntime/Prepared
+          key: pd-wasm-ios-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.native_toolchain.outputs.apple }}-${{ steps.native_toolchain.outputs.rust }}-${{ hashFiles('Scripts/build_wasm_ios.sh','WasmRuntime/Cargo.toml','WasmRuntime/Cargo.lock','WasmRuntime/src/**') }}
       - name: Prepare native Wasmi interpreter
-        if: (inputs.native_git || github.event_name == 'push')
-        run: bash Scripts/build_wasm_ios.sh
+        if: inputs.native_git || github.event_name == 'push'
+        run: |
+          if [ '${{ steps.wasm_cache.outputs.cache-hit }}' = 'true' ] &&
+             xcrun lipo WasmRuntime/Prepared/libpocketdev_wasm.a -verify_arch arm64; then
+            echo "Using exact-key native Wasmi cache"
+          else
+            rm -rf WasmRuntime/Prepared
+            bash Scripts/build_wasm_ios.sh
+          fi
       - name: JavaScriptCore runtime smoke test
         run: |
           swiftc -parse-as-library App/WorkspaceFiles.swift App/RuntimeGate.swift App/JavaScriptRuntime.swift Scripts/JavaScriptSmoke.swift -framework JavaScriptCore -o /tmp/pocketdev-js-smoke

@@ -74,15 +74,14 @@ struct CommandPaletteView:View {
         }
     }
     let actions:[Action]
+    let select:(Action)->Void
     @Environment(\.dismiss) private var dismiss
     @State private var query=""
     var body:some View {
         NavigationStack {
             List(actions.filter{query.isEmpty || $0.title.localizedCaseInsensitiveContains(query)}){action in
                 Button {
-                    dismiss()
-                    // Allow the palette sheet to dismiss before another sheet is presented.
-                    Task{@MainActor in try? await Task.sleep(for:.milliseconds(350));action.perform()}
+                    select(action)
                 }label:{
                     HStack{Label(action.title,systemImage:action.icon);Spacer();Text(action.shortcut).font(.caption.monospaced()).foregroundStyle(.secondary)}
                 }

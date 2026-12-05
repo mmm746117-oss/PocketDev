@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 }
 
 struct ProjectWorkspaceHost:View {
-    @AppStorage("activeProject") private var project=ProjectLibrary.legacy
+    @SceneStorage("activeProject") private var project=ProjectLibrary.legacy
     private var documents:URL { FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0] }
     var body:some View {
         WorkspaceView(projectName:project,documents:documents,switchProject:{project=$0})
@@ -21,6 +21,7 @@ struct WorkspaceView: View {
     let switchProject:(String)->Void
     @State private var showProjects=false
     @State private var showPalette=false
+    @State private var pendingPaletteAction:CommandPaletteView.Action?
     @State private var showImport=false
     @State private var importingFile=false
     @State private var resolvedRoot:URL?
@@ -148,7 +149,7 @@ struct WorkspaceView: View {
         .sheet(isPresented:$showCompactChat) { NavigationStack { chatPane.navigationTitle("AI Chat").toolbar{Button("Done"){showCompactChat=false}} } }
         .sheet(isPresented:$showQuickOpen) { QuickOpenView(paths:files.map{relativeName($0)},open:openPath) }
         .sheet(isPresented:$showProjects){ProjectLibraryView(documents:documents,current:projectName,open:openProject)}
-        .sheet(isPresented:$showPalette){CommandPaletteView(actions:commands)}
+        .sheet(isPresented:$showPalette,onDismiss:{let action=pendingPaletteAction;pendingPaletteAction=nil;action?.perform()}){CommandPaletteView(actions:commands,select:{pendingPaletteAction=$0;showPalette=false})}
         .fileImporter(isPresented:$showImport,allowedContentTypes:[.item]){result in
             do{try importFile(result.get())}catch{self.error=error.localizedDescription}
         }
