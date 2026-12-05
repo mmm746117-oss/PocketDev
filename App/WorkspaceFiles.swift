@@ -12,6 +12,7 @@ enum WorkspaceFiles {
         guard let iterator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { throw CocoaError(.fileReadUnknown) }
         var result: [URL] = []
         for case let url as URL in iterator {
+            try Task.checkCancellation()
             let values = try url.resourceValues(forKeys: Set(keys))
             if values.isSymbolicLink == true { iterator.skipDescendants(); continue }
             if values.isRegularFile == true, try safeFile(root: root, file: url) { result.append(url) }

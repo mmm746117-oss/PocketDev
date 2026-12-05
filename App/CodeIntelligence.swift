@@ -37,7 +37,7 @@ enum CodeIntelligence {
         var index = 0
         source.enumerateLines { line, stop in
             index += 1
-            if result.count >= 2000 { stop = true; return }
+            if Task.isCancelled || result.count >= 2000 { stop = true; return }
             if let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
                let range = Range(match.range(at: 1), in: line) {
                 result.append(Symbol(name: String(line[range]), line: index))

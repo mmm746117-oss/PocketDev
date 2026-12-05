@@ -23,6 +23,8 @@ struct WorkspaceView: View {
     @State private var showRemote = false
     @State private var cursorOffset = 0
     @State private var indexRevision = UUID()
+    @State private var fileRevision = UUID()
+    @State private var workspaceReady = false
     @State private var indexStatus = "Index pending"
     private var indexDatabase: URL { WorkspaceIndex.cacheURL() }
     @State private var pendingSearchJump: WorkspaceSearch.Match?
@@ -210,8 +212,27 @@ struct WorkspaceView: View {
                 }
             }
         }
-        .task { refresh() }
+        .task(id: fileRevision) {
+            guard scenePhase == .active else { return }
+            let base = root
+            let scan = Task.detached(priority: .utility) {
+                try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+                return try WorkspaceFiles.list(root: base)
+            }
+            do {
+                let listing = try await withTaskCancellationHandler {
+                    try await scan.value
+                } onCancel: { scan.cancel() }
+                try Task.checkCancellation()
+                files = listing
+                workspaceReady = true
+                indexRevision = UUID()
+            } catch is CancellationError {} catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
         .task(id: indexRevision) {
+            guard scenePhase == .active, workspaceReady else { return }
             do {
                 try await Task.sleep(nanoseconds: 350_000_000)
                 let stats = try await WorkspaceIndexService.shared.refresh(root: root, database: indexDatabase)
@@ -246,7 +267,7 @@ struct WorkspaceView: View {
             } else { source = "" }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { refresh() } else { _ = save() }
+            if phase == .active { refresh() } else { _ = save(); fileRevision = UUID(); indexRevision = UUID() }
         }
         .alert("Workspace error", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK") { error = nil }
@@ -259,11 +280,7 @@ struct WorkspaceView: View {
     }
     private func selectedReadError(_ failure: Error) { error = failure.localizedDescription }
     private func refresh() {
-        do {
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            files = try WorkspaceFiles.list(root: root)
-            indexRevision = UUID()
-        } catch { self.error = error.localizedDescription }
+        fileRevision = UUID()
     }
     private func create() {
         guard save() else { return }
