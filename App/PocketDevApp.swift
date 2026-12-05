@@ -15,6 +15,8 @@ struct WorkspaceView: View {
     @State private var showCommands = false
     @State private var showDiagnostics = false
     @State private var showOutline = false
+    @State private var showSearch = false
+    @State private var pendingSearchJump: WorkspaceSearch.Match?
     @State private var editorJump: EditorJump?
     @AppStorage("smartIndent") private var smartIndent = true
     @AppStorage("pairBrackets") private var pairBrackets = true
@@ -39,6 +41,7 @@ struct WorkspaceView: View {
             .toolbar {
                 Button { showCreate = true } label: { Image(systemName: "plus") }
                 Button("Commands") { showCommands.toggle() }
+                Button { if save() { showSearch = true } } label: { Label("Search", systemImage: "magnifyingglass") }
                 Button { if save() { showDiagnostics = true } } label: { Label("Diagnostics", systemImage: "stethoscope") }
                 #if NATIVE_GIT
                 Button { if save() { showGit = true } } label: { Label("Source Control", systemImage: "arrow.triangle.branch") }
@@ -94,6 +97,15 @@ struct WorkspaceView: View {
             SourceControlView(root: root, selectedPath: selected.map { relativeName($0) }, beforeRun: { save() }, afterSwitch: { selected = nil; loaded = nil; original = ""; source = ""; refresh() })
         }
         #endif
+        .sheet(isPresented: $showSearch) {
+            WorkspaceSearchView(root: root) { match in
+                guard save() else { return }
+                preview = false
+                advancedEditor = false
+                if selected == match.file { editorJump = EditorJump(line: match.line) }
+                else { pendingSearchJump = match; selected = match.file }
+            }
+        }
         .sheet(isPresented: $showDiagnostics) { DiagnosticsView() }
         .sheet(isPresented: $showOutline) {
             if let loaded { CodeOutlineView(source: source, file: loaded) { line in
@@ -111,10 +123,12 @@ struct WorkspaceView: View {
             if let new {
                 do {
                     let values = try new.resourceValues(forKeys: [.isSymbolicLinkKey, .fileSizeKey])
-                    guard values.isSymbolicLink != true, (values.fileSize ?? Int.max) <= 2_000_000 else { throw CocoaError(.fileReadUnsupportedScheme) }
+                    guard try WorkspaceFiles.safeFile(root: root, file: new), values.isSymbolicLink != true, (values.fileSize ?? Int.max) <= 2_000_000 else { throw CocoaError(.fileReadUnsupportedScheme) }
                     source = try String(contentsOf: new, encoding: .utf8)
                     original = source
                     loaded = new
+                    if let match = pendingSearchJump, match.file == new { editorJump = EditorJump(line: match.line) }
+                    pendingSearchJump = nil
                 }
                 catch { source = ""; selectedReadError(error) }
             } else { source = "" }
