@@ -3,6 +3,9 @@ import SwiftUI
 struct CommandPanel: View {
     @State private var engine: CommandSession
     @State private var running = false
+    @State private var useJavaScript = false
+    @State private var resetJavaScript = false
+    @State private var javascript = JavaScriptRuntime()
     #if NATIVE_SHELL
     @State private var nativeEngine: NativeShellBackend
     @State private var useNative = false
@@ -43,6 +46,7 @@ struct CommandPanel: View {
             HStack(spacing: 12) {
                 Menu {
                     Button("Local utilities") {
+                        useJavaScript = false
                         #if NATIVE_SHELL
                         useNative = false
                         #endif
@@ -52,6 +56,7 @@ struct CommandPanel: View {
                     }
                     #if NATIVE_SHELL
                     Button("Native shell") {
+                        useJavaScript = false
                         useNative = true
                         #if NATIVE_PYTHON
                         usePython = false
@@ -59,8 +64,14 @@ struct CommandPanel: View {
                     }
                     #endif
                     #if NATIVE_PYTHON
-                    Button("Python REPL") { usePython = true }
+                    Button("Python REPL") { useJavaScript = false; usePython = true }
                     #endif
+                    Button("JavaScript REPL") {
+                        useJavaScript = true
+                        #if NATIVE_PYTHON
+                        usePython = false
+                        #endif
+                    }
                 } label: {
                     Label(runtimeTitle, systemImage: "terminal")
                 }.disabled(running)
@@ -72,12 +83,16 @@ struct CommandPanel: View {
                     Button("Options") { showScriptOptions = true }.disabled(running)
                 }
                 #endif
+                if useJavaScript, let selectedScript, selectedScript.pathExtension.lowercased() == "js" {
+                    Button { runJavaScriptFile(selectedScript) } label: { Label("Run file", systemImage: "play.fill") }.disabled(running)
+                }
                 Spacer(minLength: 0)
                 if running { ProgressView().controlSize(.small) }
                 if canSendInput { Text("Input").foregroundStyle(.secondary) }
                 Menu {
                     Toggle("SwiftTerm output", isOn: $terminalRenderer)
                     Button("Clear output") { transcript = "" }
+                    if useJavaScript { Button("Reset JavaScript REPL") { resetJavaScript = true }.disabled(running) }
                     #if NATIVE_PYTHON
                     if usePython {
                         Button(resetREPL ? "Reset queued" : "Reset REPL") { resetREPL = true }.disabled(running)
@@ -130,6 +145,7 @@ struct CommandPanel: View {
         #endif
     }
     private var runtimeTitle: String {
+        if useJavaScript { return "JavaScript REPL" }
         #if NATIVE_PYTHON
         if usePython { return "Python REPL" }
         #endif
@@ -222,6 +238,30 @@ struct CommandPanel: View {
         } catch { transcript += "\n" + error.localizedDescription }
     }
     #endif
+    private func runJavaScriptFile(_ file: URL) {
+        guard !running, beforeRun() else { return }
+        do {
+            guard try WorkspaceFiles.safeFile(root: root, file: file),
+                  (try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max) <= 2_000_000 else {
+                transcript += "\nInvalid or oversized script."
+                return
+            }
+            let source = try String(contentsOf: file, encoding: .utf8)
+            runJavaScript(source, fresh: true)
+        } catch { transcript += "\n" + error.localizedDescription }
+    }
+    private func runJavaScript(_ source: String, fresh: Bool = false) {
+        running = true
+        let reset = resetJavaScript
+        resetJavaScript = false
+        Task { @MainActor in
+            defer { running = false }
+            let runtime = fresh ? JavaScriptRuntime() : javascript
+            let result = await runtime.execute(source, reset: reset)
+            transcript += "\n" + result.output + (result.succeeded ? "" : "[JavaScript failed]\n")
+            if transcript.count > 65536 { transcript = String(transcript.suffix(65536)) }
+        }
+    }
     private func execute() {
         #if NATIVE_PYTHON
         if running && usePython {
@@ -230,6 +270,17 @@ struct CommandPanel: View {
         }
         #endif
         guard !running, !input.isEmpty, beforeRun() else { return }
+        if useJavaScript {
+            let line = input
+            if history.last != line { history.append(line) }
+            if history.count > 100 { history.removeFirst(history.count - 100) }
+            historyIndex = history.count
+            draft = ""
+            input = ""
+            transcript += "\n> " + line + "\n"
+            runJavaScript(line)
+            return
+        }
         guard let lease = RuntimeGate.shared.acquire() else { transcript += "\nAnother runtime is busy."; return }
         #if NATIVE_PYTHON
         if usePython { PDResetPythonConsole() }
