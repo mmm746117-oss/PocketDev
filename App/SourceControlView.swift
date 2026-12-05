@@ -9,6 +9,30 @@ struct SourceControlView: View {
     @AppStorage("git.author.name") private var author = ""
     @AppStorage("git.author.email") private var email = ""
     @State private var message = ""
+    @State private var remoteURL = ""
+    @State private var cloneFolder = ""
+    @State private var repositoryFolder = ""
+    @State private var repositories: [String] = []
+    private var activeRoot: URL {
+        repositoryFolder.isEmpty ? root : root.appendingPathComponent(repositoryFolder, isDirectory: true)
+    }
+    private var activeSelectedPath: String? {
+        guard let selectedPath else { return nil }
+        if repositoryFolder.isEmpty { return selectedPath }
+        let prefix = repositoryFolder + "/"
+        return selectedPath.hasPrefix(prefix) ? String(selectedPath.dropFirst(prefix.count)) : nil
+    }
+    private func refreshRepositories() {
+        let urls = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles])) ?? []
+        repositories = urls.filter { url in
+            guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                  values.isDirectory == true, values.isSymbolicLink != true else { return false }
+            let metadata = url.appendingPathComponent(".git", isDirectory: true)
+            let attrs = try? FileManager.default.attributesOfItem(atPath: metadata.path)
+            return attrs?[.type] as? FileAttributeType == .typeDirectory
+        }.map(\.lastPathComponent).sorted()
+        if !repositoryFolder.isEmpty && !repositories.contains(repositoryFolder) { repositoryFolder = "" }
+    }
     @State private var branchName = ""
     @State private var output = "Initialize a repository or refresh status."
     @State private var busy = false
@@ -21,6 +45,11 @@ struct SourceControlView: View {
         NavigationStack {
             Form {
                 Section("Repository") {
+                    Picker("Active repository", selection: $repositoryFolder) {
+                        Text("Workspace root").tag("")
+                        ForEach(repositories, id: \.self) { folder in Text(folder).tag(folder) }
+                    }.disabled(busy)
+                    Button("Refresh repository list") { refreshRepositories() }.disabled(busy)
                     Button("Initialize repository") { run(.initialize) }.disabled(busy)
                     Button("Unstage all changes") { run(.unstageAll) }.disabled(busy)
                     Button("Stage all changes") { confirmStageAll = true }.disabled(busy)
@@ -30,6 +59,13 @@ struct SourceControlView: View {
                     } else {
                         Text("Select a workspace file to stage it.").foregroundStyle(.secondary)
                     }
+                }
+                Section("Remote Git") {
+                    TextField("HTTPS repository URL", text: $remoteURL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("Check connection") { run(.remoteProbe(remoteURL)) }.disabled(busy || remoteURL.isEmpty)
+                    TextField("New clone folder", text: $cloneFolder).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("Clone into workspace") { run(.clone(remoteURL, cloneFolder)) }.disabled(busy || remoteURL.isEmpty || cloneFolder.isEmpty)
+                    Button("Fetch origin") { run(.fetch) }.disabled(busy)
                 }
                 Section("Changes") {
                     Button("Unstaged diff") { run(.diff(false)) }.disabled(busy)
@@ -55,6 +91,7 @@ struct SourceControlView: View {
                 }
             }
             .navigationTitle("Source Control")
+            .onAppear { refreshRepositories() }
             .toolbar { Button("Done") { dismiss() }.disabled(busy) }
             .interactiveDismissDisabled(busy)
             .confirmationDialog("Stage all non-ignored workspace changes, including deletions?", isPresented: $confirmStageAll) {
@@ -71,11 +108,14 @@ struct SourceControlView: View {
         busy = true
         Task { @MainActor in
             defer { busy = false }
-            let result = await GitService(root: root).run(operation)
+            let target: URL
+            if case .clone = operation { target = root } else { target = activeRoot }
+            let result = await GitService(root: target).run(operation)
             failed = result.status != 0
             output = result.output
             if !failed, case .commit = operation { message = "" }
             if !failed, case .switchBranch = operation { afterSwitch() }
+            if !failed, case .clone(_, let folder) = operation { refreshRepositories(); repositoryFolder = folder; afterSwitch() }
         }
     }
 }
