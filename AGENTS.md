@@ -17,3 +17,6 @@ Do not request device testing or trigger IPA builds for individual UI changes. D
 
 ## Reduced-CI Workspace Pro delivery (user authorized 2026-12-06)
 Build #50 is the CI-qualified Pro 1 baseline; #49 is device-verified. Accumulate Pro 2–5 and subsequent integration fixes on main only. Do not advance build/ipa or dispatch Actions for each batch. Use available local portable tests/review, explicitly label unexecuted tests and native compilation. One integrated full IPA build at the agreed milestone, corrective builds only as required. Preserve last verified artifacts. Exact dependency cache keys, integrity checks, and no credential caching; never bypass required checks to save minutes.
+
+## Maximum feasible IDE scope (owner direction 2026-12-06)
+Read IDE_ROADMAP.md alongside PROJECT_STATUS.md. Target a complete iPad-first VS Code/Codespaces-style development workflow, not a mobile editor feature cap. Implement practical features locally where possible and through optional trusted remote workspaces where necessary. Treat unimplemented features as backlog, not blockers. Record concrete evidence and alternatives for genuinely blocked features; never bypass OS protections, security, licensing or user approvals. Preserve existing functionality, no mandatory paid infrastructure and reduced-CI policy. No claim of desktop extension parity without verified support.
