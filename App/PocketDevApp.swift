@@ -1,11 +1,29 @@
 import SwiftUI
 import WebKit
+import UniformTypeIdentifiers
 
 @main struct PocketDevApp: App {
-    var body: some Scene { WindowGroup { WorkspaceView() } }
+    var body: some Scene { WindowGroup { ProjectWorkspaceHost() } }
+}
+
+struct ProjectWorkspaceHost:View {
+    @AppStorage("activeProject") private var project=ProjectLibrary.legacy
+    private var documents:URL { FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0] }
+    var body:some View {
+        WorkspaceView(projectName:project,documents:documents,switchProject:{project=$0})
+            .id(project)
+    }
 }
 
 struct WorkspaceView: View {
+    let projectName:String
+    let documents:URL
+    let switchProject:(String)->Void
+    @State private var showProjects=false
+    @State private var showPalette=false
+    @State private var showImport=false
+    @State private var importingFile=false
+    @State private var resolvedRoot:URL?
     @State private var files: [URL] = []
     @State private var explorerEntries:[WorkspaceFiles.Entry]=[]
     @State private var explorerLimited=false
@@ -44,7 +62,7 @@ struct WorkspaceView: View {
     @State private var fileRevision = UUID()
     @State private var workspaceReady = false
     @State private var indexStatus = "Index pending"
-    private var indexDatabase: URL { WorkspaceIndex.cacheURL() }
+    private var indexDatabase: URL { WorkspaceIndex.cacheURL().deletingLastPathComponent().appendingPathComponent("project-"+projectName+".sqlite") }
     @State private var pendingSearchJump: WorkspaceSearch.Match?
     @State private var editorJump: EditorJump?
     @AppStorage("smartIndent") private var smartIndent = true
@@ -58,15 +76,34 @@ struct WorkspaceView: View {
     @State private var loaded: URL?
     @State private var original = ""
     @Environment(\.scenePhase) private var scenePhase
-    private var root: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Workspace", isDirectory: true).resolvingSymlinksInPath().standardizedFileURL }
-    var body: some View {
+    private var root:URL {
+        resolvedRoot ?? documents.appendingPathComponent(".unavailable-project",isDirectory:true)
+    }
+    var body:some View {
+        Group {
+            if resolvedRoot != nil { workspace }
+            else { ContentUnavailableView("Project unavailable",systemImage:"folder.badge.questionmark",description:Text(error ?? "Opening project…"))
+                .task {
+                    do {resolvedRoot=try ProjectLibrary.root(documents:documents,name:projectName)}
+                    catch {self.error=error.localizedDescription}
+                }
+                .overlay(alignment:.bottom){Button("Open default workspace"){switchProject(ProjectLibrary.legacy)}.padding()}
+            }
+        }
+    }
+    private var workspace:some View {
         NavigationSplitView(preferredCompactColumn: $compactColumn) {
             WorkspaceExplorerView(entries:explorerEntries,selectedPath:selected.map{relativeName($0)},limited:explorerLimited,select:openPath,create:prepareCreate,rename:{path in
                 renamePath=path;renameName=(path as NSString).lastPathComponent;showRename=true
             },remove:{item in deleteEntry=item;showDelete=true})
-            .navigationTitle("PocketDev")
+            .navigationTitle(projectName)
             .toolbar {
                 Button { prepareCreate("",false) } label: { Image(systemName: "plus").accessibilityLabel("New file") }
+                Button { showPalette=true } label: { Image(systemName:"command").accessibilityLabel("Command Palette") }.keyboardShortcut("p",modifiers:[.command,.shift])
+                Menu {
+                    Button("Switch project",systemImage:"folder"){showProjects=true}
+                    Button("Import file",systemImage:"square.and.arrow.down"){showImport=true}
+                } label:{Image(systemName:"folder.badge.gearshape").accessibilityLabel("Project management")}
                 Button { showQuickOpen = true } label: { Image(systemName:"doc.text.magnifyingglass").accessibilityLabel("Quick Open") }.keyboardShortcut("p",modifiers:.command)
                 Button { if save() { showSearch = true } } label: { Image(systemName: "magnifyingglass").accessibilityLabel("Search workspace") }
                 if horizontalSizeClass == .compact {
@@ -110,6 +147,12 @@ struct WorkspaceView: View {
         }
         .sheet(isPresented:$showCompactChat) { NavigationStack { chatPane.navigationTitle("AI Chat").toolbar{Button("Done"){showCompactChat=false}} } }
         .sheet(isPresented:$showQuickOpen) { QuickOpenView(paths:files.map{relativeName($0)},open:openPath) }
+        .sheet(isPresented:$showProjects){ProjectLibraryView(documents:documents,current:projectName,open:openProject)}
+        .sheet(isPresented:$showPalette){CommandPaletteView(actions:commands)}
+        .fileImporter(isPresented:$showImport,allowedContentTypes:[.item]){result in
+            do{try importFile(result.get())}catch{self.error=error.localizedDescription}
+        }
+        .overlay(alignment:.top){if importingFile{ProgressView("Importing file…").padding(10).background(.regularMaterial,in:RoundedRectangle(cornerRadius:8))}}
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if showCommands {
                 VStack(spacing: 0) {
@@ -231,7 +274,6 @@ struct WorkspaceView: View {
             guard scenePhase == .active else { return }
             let base = root
             let scan = Task.detached(priority: .utility) {
-                try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
                 return try WorkspaceFiles.explorer(root: base)
             }
             do {
@@ -363,6 +405,56 @@ struct WorkspaceView: View {
                     Button("AI Chat",systemImage:"bubble.left.and.bubble.right",action:toggleChat)
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
             }
+        }
+    }
+    private var commands:[CommandPaletteView.Action] {
+        var items:[CommandPaletteView.Action]=[
+            .init("Quick Open","doc.text.magnifyingglass","⌘P"){showQuickOpen=true},
+            .init("Save active file","square.and.arrow.down","⌘S"){_=save()},
+            .init("New file","doc.badge.plus"){prepareCreate("",false)},
+            .init("New folder","folder.badge.plus"){prepareCreate("",true)},
+            .init("Switch project","folder"){showProjects=true},
+            .init("Import file from Files","square.and.arrow.down"){showImport=true},
+            .init("Search workspace","magnifyingglass"){if save(){showSearch=true}},
+            .init("Workspace symbols","list.bullet"){if save(){showSymbols=true}},
+            .init("Toggle terminal","terminal"){showCommands.toggle()},
+            .init("Toggle AI chat","sparkles","⇧⌘I"){toggleChat()},
+            .init("Run diagnostics","stethoscope"){if save(){showDiagnostics=true}},
+            .init("Refresh explorer","arrow.clockwise"){refresh()}
+        ]
+        #if NATIVE_GIT
+        items.append(.init("Source Control","arrow.triangle.branch"){if save(){showGit=true}})
+        #endif
+        if loaded != nil {
+            items.append(.init("Code outline","list.bullet.indent"){showOutline=true})
+            items.append(.init("Inspect symbol","scope"){showInspection=true})
+        }
+        return items
+    }
+    private func openProject(_ name:String)->Bool {
+        guard !importingFile,save(),let lease=RuntimeGate.shared.acquire() else{return false}
+        defer{RuntimeGate.shared.release(lease)}
+        do{_=try ProjectLibrary.root(documents:documents,name:name);switchProject(name);return true}
+        catch{self.error=error.localizedDescription;return false}
+    }
+    private func importFile(_ url:URL)throws {
+        guard !importingFile,save() else{return}
+        guard let lease=RuntimeGate.shared.acquire() else{throw ProjectLibrary.Failure(message:"Stop the running program before importing.")}
+        let base=root
+        importingFile=true
+        Task{@MainActor in
+            defer{importingFile=false;RuntimeGate.shared.release(lease)}
+            do{
+                let imported=try await Task.detached(priority:.utility){
+                    let access=url.startAccessingSecurityScopedResource()
+                    defer{if access{url.stopAccessingSecurityScopedResource()}}
+                    return try ProjectLibrary.importFile(url,into:base)
+                }.value
+                refresh()
+                // Binary and oversized files remain in Explorer rather than opening as text.
+                if ["py","js","cjs","mjs","swift","rs","c","cpp","h","hpp","json","html","css","txt","md","wasm"].contains(imported.pathExtension.lowercased()),
+                   ((try? imported.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? Int.max) <= 2_000_000 {openFile(imported)}
+            }catch{self.error=error.localizedDescription}
         }
     }
     private func toggleChat() {

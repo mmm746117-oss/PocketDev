@@ -371,6 +371,19 @@ enum DiagnosticSuite {
             try require(refused && FileManager.default.fileExists(atPath:folder.appendingPathComponent("src/app.py").path),"Unsafe file operation")
             return "Real empty directories, expansion, safe rename, empty-folder removal and nonempty-folder rejection verified."
         })
+        results.append(await check("Managed projects and staged import") {
+            let docs=root.appendingPathComponent("projects-fixture",isDirectory:true)
+            try FileManager.default.createDirectory(at:docs,withIntermediateDirectories:true)
+            let original=try ProjectLibrary.root(documents:docs,name:ProjectLibrary.legacy)
+            try Data("keep".utf8).write(to:original.appendingPathComponent("main.py"))
+            try ProjectLibrary.create(documents:docs,name:"Isolated")
+            let isolated=try ProjectLibrary.root(documents:docs,name:"Isolated")
+            _=try ProjectLibrary.importFile(original.appendingPathComponent("main.py"),into:isolated)
+            let duplicate=(try? ProjectLibrary.importFile(original.appendingPathComponent("main.py"),into:isolated)) == nil
+            try require(duplicate && (try? Data(contentsOf:isolated.appendingPathComponent("main.py"))) == Data("keep".utf8),"Project import or collision failure")
+            try require((try ProjectLibrary.names(documents:docs)).count==2,"Project enumeration failure")
+            return "Separate project roots and no-overwrite import verified; default workspace retained."
+        })
         return results
     }
 }
