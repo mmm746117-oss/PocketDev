@@ -30,6 +30,8 @@ struct CodeEditor: UIViewRepresentable {
 
 struct BasicCodeEditor: UIViewRepresentable {
     @Binding var text: String
+    var jump: EditorJump? = nil
+    var smartIndent = true
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
@@ -50,10 +52,46 @@ struct BasicCodeEditor: UIViewRepresentable {
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.parent = self
         if view.text != text { view.text = text }
+        if let jump, context.coordinator.lastJump != jump.id {
+            context.coordinator.lastJump = jump.id
+            if let range = EditorJump.range(in: text, line: jump.line) {
+                view.selectedRange = range
+                view.scrollRangeToVisible(range)
+            }
+        }
     }
     final class Coordinator: NSObject, UITextViewDelegate {
+        var lastJump: UUID?
         var parent: BasicCodeEditor
         init(_ parent: BasicCodeEditor) { self.parent = parent }
         func textViewDidChange(_ textView: UITextView) { parent.text = textView.text }
+        func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText replacement: String) -> Bool {
+            guard parent.smartIndent, replacement == "\n", view.markedTextRange == nil, range.length == 0 else { return true }
+            let source = view.text as NSString
+            guard range.location <= source.length else { return true }
+            let before = source.substring(to: range.location)
+            let line = before.components(separatedBy: .newlines).last ?? ""
+            let indent = String(line.prefix { $0 == " " || $0 == "\t" })
+            guard !indent.isEmpty else { return true }
+            view.insertText("\n" + indent)
+            return false
+        }
+    }
+}
+
+struct EditorJump {
+    let id = UUID()
+    let line: Int
+    static func range(in text: String, line: Int) -> NSRange? {
+        guard line > 0 else { return nil }
+        let source = text as NSString
+        var offset = 0
+        for _ in 1..<line {
+            guard offset < source.length else { return nil }
+            let next = NSMaxRange(source.lineRange(for: NSRange(location: offset, length: 0)))
+            guard next > offset else { return nil }
+            offset = next
+        }
+        return NSRange(location: offset, length: 0)
     }
 }
