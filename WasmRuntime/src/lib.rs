@@ -199,6 +199,20 @@ mod tests {
         assert!(execute_numeric(SPIN,"spin","").unwrap_err().to_lowercase().contains("fuel"));
         assert_eq!(inspect(ADD).unwrap(),"add\ti32,i32\ti32");
     }
+    #[test] fn inspection_does_not_run_start_and_void() {
+        // (module (func (export "noop")))
+        let noop = [0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,7,8,1,4,110,111,111,112,0,0,10,4,1,2,0,11];
+        assert_eq!(inspect(&noop).unwrap(),"noop\t\t");
+        assert_eq!(execute_numeric(&noop,"noop","").unwrap(),"(no return values)");
+        // (module (func $start unreachable) (start $start) (func (export "noop")))
+        let trap = [0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,3,2,0,0,7,8,1,4,110,111,111,112,0,1,8,1,0,10,7,2,3,0,0,11,2,0,11];
+        // Code section payload has 1 count + 4 bytes + 3 bytes.
+        let mut trap = trap.to_vec();
+        let code = trap.iter().rposition(|&x|x==10).unwrap();
+        trap[code+1] = 8;
+        assert_eq!(inspect(&trap).unwrap(),"noop\t\t");
+        assert!(execute_numeric(&trap,"noop","").unwrap_err().starts_with("Instantiation:"));
+    }
     #[test] fn dynamic_ffi_and_output_limit() {
         let mut out = [0u8;1024];
         let status = unsafe { pd_wasm_numeric(MIX.as_ptr(),MIX.len(),std::ptr::null(),0,std::ptr::null(),0,out.as_mut_ptr(),out.len()) };
