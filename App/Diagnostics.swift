@@ -341,6 +341,14 @@ enum DiagnosticSuite {
             try require(b.text == "two","Batch write failed")
             return "Two-file replacement, injected write failure and rollback verified; no user files or API calls."
         })
+        results.append(await check("Remote execution request boundaries") {
+            let request = try RemoteRunProtocol.body(language:.rust,operation:.compile,source:"fn main() {}")
+            let result = try RemoteRunProtocol.parse(Data(#"{"status":"ok","output":"fixture","milliseconds":1}"#.utf8))
+            let invalid = (try? RemoteRunProtocol.endpoint("http://localhost/run")) == nil
+            let wrongOperation = (try? RemoteRunProtocol.body(language:.python,operation:.compile,source:"pass")) == nil
+            try require(!request.isEmpty && result.output == "fixture" && invalid && wrongOperation,"Remote protocol boundary failure")
+            return "Offline job payload, endpoint and response validation verified; no remote connection or source upload."
+        })
         return results
     }
 }

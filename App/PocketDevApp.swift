@@ -20,6 +20,7 @@ struct WorkspaceView: View {
     @State private var showInspection = false
     @State private var showLiveIntelligence = false
     @State private var showAgent = false
+    @State private var showRemote = false
     @State private var cursorOffset = 0
     @State private var indexRevision = UUID()
     @State private var indexStatus = "Index pending"
@@ -75,6 +76,7 @@ struct WorkspaceView: View {
                             Button("Code outline") { showOutline = true }.disabled(loaded != selected)
                             Button("Inspect symbol") { showInspection = true }.disabled(loaded != selected || preview)
                             Button("Live language intelligence…") { showLiveIntelligence = true }.disabled(loaded != selected || preview || CodeIntelligence.Language.detect(selected) == .plain)
+                            Button("Remote execution…") { showRemote = true }.disabled(loaded != selected || preview || RemoteRunProtocol.Language.detect(relativeName(selected)) == nil)
                             Button("Coding Agent…") { showAgent = true }.disabled(loaded != selected || preview || selected.pathExtension.lowercased() == "wasm")
                             Button("Workspace symbols") { if save() { showSymbols = true } }
                         }
@@ -138,6 +140,9 @@ struct WorkspaceView: View {
                 preview = false
                 editorJump = EditorJump(line: line)
             } }
+        }
+        .sheet(isPresented:$showRemote) {
+            if let loaded { RemoteRunView(path:relativeName(loaded),source:source) }
         }
         .sheet(isPresented:$showAgent) {
             if let loaded {
