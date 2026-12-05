@@ -172,6 +172,18 @@ enum DiagnosticSuite {
             try require(reset.succeeded && reset.output.contains("undefined"), reset.output)
             return "Console, persistent context, exceptions and reset verified."
         })
+        results.append(await check("JavaScript workspace access") {
+            let file = try WorkspaceFiles.create(root: root, path: "js-data.json")
+            try Data("{\"answer\":42}".utf8).write(to: file)
+            let js = JavaScriptRuntime(root: root)
+            let read = await js.execute("workspace.readJSON('js-data.json').answer")
+            try require(read.succeeded && read.output.contains("42"), read.output)
+            for path in ["../js-data.json", "/etc/passwd", ".git/config"] {
+                let denied = await js.execute("workspace.readText('\(path)')")
+                try require(!denied.succeeded, "Unexpected read: " + path)
+            }
+            return "JSON read and forbidden path rejection verified."
+        })
         return results
     }
 }
