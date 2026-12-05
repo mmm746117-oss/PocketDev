@@ -47,8 +47,8 @@ struct CodeEditor: UIViewRepresentable {
         bar.translatesAutoresizingMaskIntoConstraints = false
         bar.heightAnchor.constraint(equalToConstant: 44).isActive = true
         bar.isHidden = true
-        container.addArrangedSubview(view)
         container.addArrangedSubview(bar)
+        container.addArrangedSubview(view)
         context.coordinator.activeView = view
         return container
     }
@@ -73,16 +73,21 @@ struct CodeEditor: UIViewRepresentable {
         init(_ parent: CodeEditor) { self.parent = parent }
         func textViewDidChange(_ textView: Runestone.TextView) {
             parent.text = textView.text
-            schedule(textView)
+            DispatchQueue.main.async { [weak self, weak textView] in
+                if let textView { self?.schedule(textView) }
+            }
         }
         func textViewDidChangeSelection(_ textView: Runestone.TextView) { schedule(textView) }
         func textViewDidBeginEditing(_ textView: Runestone.TextView) { schedule(textView) }
         func textViewDidEndEditing(_ textView: Runestone.TextView) { task?.cancel(); candidates = []; accessory.items = []; accessory.isHidden = true }
+        private func focused(_ view: UIView) -> Bool {
+            view.isFirstResponder || view.subviews.contains { focused($0) }
+        }
         private func schedule(_ view: Runestone.TextView) {
             task?.cancel()
             candidates = []; accessory.items = []; accessory.isHidden = true
             activeView = view
-            guard view.isFirstResponder, view.markedTextRange == nil, view.selectedRange.length == 0, parent.language != .plain else { return }
+            guard focused(view), view.markedTextRange == nil, view.selectedRange.length == 0, parent.language != .plain else { return }
             let source = view.text
             let end = view.selectedRange.location
             guard let token = CompletionPrefix.extract(source, cursor: end) else { return }
@@ -93,7 +98,7 @@ struct CodeEditor: UIViewRepresentable {
                 let matches = await Task.detached(priority: .userInitiated) {
                     CodeIntelligence.completions(prefix: token, symbols: CodeIntelligence.symbols(in: source, language: language), language: language)
                 }.value
-                guard !Task.isCancelled, let self, let view, view.isFirstResponder, view.text == source, view.selectedRange == NSRange(location: end, length: 0), view.markedTextRange == nil else { return }
+                guard !Task.isCancelled, let self, let view, self.focused(view), view.text == source, view.selectedRange == NSRange(location: end, length: 0), view.markedTextRange == nil else { return }
                 self.snapshot = source; self.cursor = end; self.prefix = token
                 self.candidates = Array(matches.prefix(4))
                 self.accessory.isHidden = self.candidates.isEmpty
