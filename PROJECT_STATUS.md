@@ -232,3 +232,5 @@ Latest screenshot still no Runestone suggestions. Candidate fix recognizes desce
 Device screenshot confirms Runestone automatic print suggestion for pr after focus/deferred scheduling and top toolbar fix. Insertion and multiple candidates not yet verified. User asks about process candidate; explain current-file declarations versus Python builtins. Next cursor popup and cross-file index.
 
 User confirms process declaration appears alongside built-in completion. Candidate caret-anchored Runestone overlay replaces top toolbar layout with non-reflowing sibling view, clamped to editor bounds. Still horizontal toolbar, not full vertical dropdown; scrolling/keyboard occlusion and insertion require device checks. Compile gate pending. Next persistent indexing.
+
+Device screenshot verifies caret-positioned horizontal overlay with print/process and no source reflow. New candidate replaces toolbar with vertical UIStackView buttons, generic text icons, 38pt rows, 260pt max width. No semantic type labels or hardware keyboard selection yet. Compile/device verification pending; insertion not explicitly verified. Next index.
