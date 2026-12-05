@@ -71,8 +71,8 @@ struct SourceControlView: View {
                     Button("Check connection") { run(.remoteProbe(remoteURL)) }.disabled(busy || remoteURL.isEmpty)
                     TextField("New clone folder", text: $cloneFolder).textInputAutocapitalization(.never).autocorrectionDisabled()
                     Button("Clone into workspace") { run(.clone(remoteURL, cloneFolder, remoteUsername, remoteToken)) }.disabled(busy || remoteURL.isEmpty || cloneFolder.isEmpty)
-                    Button("Fetch origin") { run(.fetch(remoteUsername, remoteToken)) }.disabled(busy)
-                    Button("Pull (fast-forward only)") { run(.pull(remoteUsername, remoteToken)) }.disabled(busy)
+                    Button("Fetch origin") { run(.fetch(remoteUsername, remoteToken, remoteURL)) }.disabled(busy)
+                    Button("Pull (fast-forward only)") { run(.pull(remoteUsername, remoteToken, remoteURL)) }.disabled(busy)
                     Button("Push current branch") { confirmPush = true }.disabled(busy)
                 }
                 Section("Changes") {
@@ -102,8 +102,8 @@ struct SourceControlView: View {
             .onAppear { refreshRepositories() }
             .toolbar { Button("Done") { dismiss() }.disabled(busy) }
             .interactiveDismissDisabled(busy)
-            .confirmationDialog("Push committed changes to origin?", isPresented: $confirmPush) {
-                Button("Push") { run(.push(remoteUsername, remoteToken)) }
+            .confirmationDialog("Push committed changes to the entered HTTPS URL?", isPresented: $confirmPush) {
+                Button("Push") { run(.push(remoteUsername, remoteToken, remoteURL)) }
             }
             .confirmationDialog("Stage all non-ignored workspace changes, including deletions?", isPresented: $confirmStageAll) {
                 Button("Stage all") { run(.stageAll) }
