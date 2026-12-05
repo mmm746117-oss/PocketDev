@@ -1,12 +1,38 @@
 import SwiftUI
 import Runestone
+import TreeSitterPythonRunestone
+import TreeSitterJavaScriptRunestone
+import TreeSitterSwiftRunestone
+import TreeSitterRustRunestone
+import TreeSitterCRunestone
+import TreeSitterCPPRunestone
+import TreeSitterHTMLRunestone
+import TreeSitterCSSRunestone
+import TreeSitterJSONRunestone
 
 struct CodeEditor: UIViewRepresentable {
     @Binding var text: String
+    var language: CodeIntelligence.Language = .plain
+    private var grammar: TreeSitterLanguage? {
+        switch language {
+        case .python: return .python
+        case .javascript: return .javaScript
+        case .swift: return .swift
+        case .rust: return .rust
+        case .c: return .c
+        case .cpp: return .cpp
+        case .html: return .html
+        case .css: return .css
+        case .json: return .json
+        case .plain: return nil
+        }
+    }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> Runestone.TextView {
         let view = Runestone.TextView()
-        view.text = text
+        if let grammar {
+            view.setState(TextViewState(text: text, theme: DefaultTheme(), language: grammar))
+        } else { view.text = text }
         view.showLineNumbers = true
         view.autocorrectionType = .no
         view.autocapitalizationType = .none
