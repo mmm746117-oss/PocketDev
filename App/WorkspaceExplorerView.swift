@@ -1,0 +1,121 @@
+import UIKit
+import SwiftUI
+
+struct WorkspaceExplorerView:View {
+    let entries:[WorkspaceFiles.Entry]
+    let selectedPath:String?
+    let limited:Bool
+    let select:(String)->Void
+    let create:(String,Bool)->Void
+    let rename:(String)->Void
+    let remove:(WorkspaceFiles.Entry)->Void
+    @State private var expanded:Set<String>=[]
+    @State private var filter=""
+    private var rows:[WorkspaceFiles.Entry] {
+        if filter.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
+            return WorkspaceFiles.visibleEntries(entries,expanded:expanded)
+        }
+        return Array(entries.filter{!$0.directory && $0.path.localizedCaseInsensitiveContains(filter)}.prefix(500))
+    }
+    var body:some View {
+        VStack(spacing:0) {
+            HStack {
+                Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+                TextField("Filter files",text:$filter).autocorrectionDisabled().textInputAutocapitalization(.never)
+                if !filter.isEmpty { Button { filter="" } label:{Image(systemName:"xmark.circle.fill")} }
+                Menu {
+                    Button("Expand all folders"){ expanded=Set(entries.filter(\.directory).map(\.path)) }
+                    Button("Collapse all folders"){ expanded=[] }
+                    Button("New file"){create("",false)}
+                    Button("New folder"){create("",true)}
+                } label:{Image(systemName:"ellipsis.circle").accessibilityLabel("Explorer actions")}
+            }.font(.caption).padding(10)
+            Divider()
+            List {
+                if limited { Text("Explorer limited to 20,000 entries / 64 levels.").font(.caption).foregroundStyle(.secondary) }
+                ForEach(rows) { item in
+                    Button {
+                        if item.directory {
+                            if expanded.contains(item.path){expanded.remove(item.path)}else{expanded.insert(item.path)}
+                        } else {select(item.path)}
+                    } label:{
+                        HStack(spacing:5) {
+                            if item.directory { Image(systemName:expanded.contains(item.path) ? "chevron.down":"chevron.right").font(.system(size:9)).frame(width:12) }
+                            else { Color.clear.frame(width:12,height:1) }
+                            Image(systemName:item.directory ? "folder.fill":icon(item.name)).foregroundStyle(item.directory ? Color.accentColor:Color.secondary)
+                            Text(filter.isEmpty ? item.name:item.path).lineLimit(1).truncationMode(.middle)
+                            Spacer(minLength:0)
+                        }.padding(.leading,filter.isEmpty ? CGFloat(min(12,item.path.filter{$0=="/"}.count))*10:0)
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    .listRowBackground(selectedPath==item.path ? Color.accentColor.opacity(0.18):Color.clear)
+                    .contextMenu {
+                        if item.directory {
+                            Button("New file here",systemImage:"doc.badge.plus"){expanded.insert(item.path);create(item.path,false)}
+                            Button("New folder here",systemImage:"folder.badge.plus"){expanded.insert(item.path);create(item.path,true)}
+                        } else { Button("Rename",systemImage:"pencil"){rename(item.path)} }
+                        Button("Copy relative path",systemImage:"doc.on.doc"){UIPasteboard.general.string=item.path}
+                        Button(item.directory ? "Remove empty folder":"Delete file",systemImage:"trash",role:.destructive){remove(item)}
+                    }
+                }
+            }.listStyle(.plain)
+        }
+        .onChange(of:selectedPath,initial:true){_,path in
+            guard let path else{return}
+            let parts=path.split(separator:"/")
+            for i in 1..<max(1,parts.count) { expanded.insert(parts.prefix(i).joined(separator:"/")) }
+        }
+    }
+    private func icon(_ name:String)->String {
+        switch (name as NSString).pathExtension.lowercased() {
+        case "py","swift","rs","js","ts","c","cpp","h","hpp","json","html","css":return "doc.text"
+        case "png","jpg","jpeg","gif","webp":return "photo"
+        case "wasm":return "cpu"
+        default:return "doc"
+        }
+    }
+}
+
+struct WorkspaceTabsView:View {
+    let tabs:[URL]
+    let selected:URL?
+    let dirty:Bool
+    let select:(URL)->Void
+    let close:(URL)->Void
+    var body:some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal,showsIndicators:false) {
+                HStack(spacing:1) {
+                    ForEach(tabs,id:\.self){ file in
+                        HStack(spacing:8){
+                            Button {select(file)} label:{
+                                HStack(spacing:5){Image(systemName:"doc.text");Text(file.lastPathComponent).lineLimit(1);if dirty && selected==file{Circle().frame(width:6,height:6)}}
+                            }.buttonStyle(.plain)
+                            Button {close(file)} label:{Image(systemName:"xmark").font(.caption2).padding(5)}.buttonStyle(.plain).accessibilityLabel("Close "+file.lastPathComponent)
+                        }.font(.caption).padding(8).background(selected==file ? Color.accentColor.opacity(0.17):Color.secondary.opacity(0.07)).id(file)
+                    }
+                }
+            }.onChange(of:selected,initial:true){_,value in if let value{proxy.scrollTo(value,anchor:.center)}}
+        }
+    }
+}
+
+struct QuickOpenView:View {
+    let paths:[String]
+    let open:(String)->Void
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused:Bool
+    @State private var query=""
+    private var matches:[String] {
+        Array(paths.lazy.filter{query.isEmpty || $0.localizedCaseInsensitiveContains(query)}.prefix(200))
+    }
+    var body:some View {
+        NavigationStack {
+            List(matches,id:\.self){path in
+                Button {open(path);dismiss()} label:{Label(path,systemImage:"doc.text").lineLimit(2)}
+            }.searchable(text:$query,prompt:"File name or path")
+            .navigationTitle("Quick Open")
+            .toolbar {Button("Done"){dismiss()}}
+        }
+    }
+}

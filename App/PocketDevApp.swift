@@ -7,6 +7,21 @@ import WebKit
 
 struct WorkspaceView: View {
     @State private var files: [URL] = []
+    @State private var explorerEntries:[WorkspaceFiles.Entry]=[]
+    @State private var explorerLimited=false
+    @State private var tabs:[URL]=[]
+    @State private var showQuickOpen=false
+    @State private var showChat=false
+    @State private var showCompactChat=false
+    @State private var chatWidth:CGFloat=320
+    @State private var detailWidth:CGFloat=0
+    @State private var dragStartWidth:CGFloat?
+    @State private var createFolderMode=false
+    @State private var renamePath:String?
+    @State private var renameName=""
+    @State private var showRename=false
+    @State private var deleteEntry:WorkspaceFiles.Entry?
+    @State private var showDelete=false
     @State private var selected: URL?
     @State private var source = ""
     @State private var name = ""
@@ -45,14 +60,13 @@ struct WorkspaceView: View {
     private var root: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Workspace", isDirectory: true).resolvingSymlinksInPath().standardizedFileURL }
     var body: some View {
         NavigationSplitView(preferredCompactColumn: $compactColumn) {
-            List(selection: Binding(get: { selected }, set: { next in if save() { selected = next; if next != nil { compactColumn = .detail } } })) {
-                ForEach(files, id: \.self) { file in
-                    Label(relativeName(file), systemImage: "doc.text").tag(file)
-                }
-            }
+            WorkspaceExplorerView(entries:explorerEntries,selectedPath:selected.map{relativeName($0)},limited:explorerLimited,select:openPath,create:prepareCreate,rename:{path in
+                renamePath=path;renameName=(path as NSString).lastPathComponent;showRename=true
+            },remove:{item in deleteEntry=item;showDelete=true})
             .navigationTitle("PocketDev")
             .toolbar {
-                Button { showCreate = true } label: { Image(systemName: "plus").accessibilityLabel("New file") }
+                Button { prepareCreate("",false) } label: { Image(systemName: "plus").accessibilityLabel("New file") }
+                Button { showQuickOpen = true } label: { Image(systemName:"doc.text.magnifyingglass").accessibilityLabel("Quick Open") }.keyboardShortcut("p",modifiers:.command)
                 Button { if save() { showSearch = true } } label: { Image(systemName: "magnifyingglass").accessibilityLabel("Search workspace") }
                 if horizontalSizeClass == .compact {
                     Menu {
@@ -72,63 +86,29 @@ struct WorkspaceView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 HStack {
-                    TextField("Path, e.g. src/main.py", text: $name).textFieldStyle(.roundedBorder)
-                    Button("Add", action: create)
+                    Button("New file") { prepareCreate("",false) }
+                    Button("New folder") { prepareCreate("",true) }
+                    Spacer()
                     Button { refresh() } label: { Image(systemName: "arrow.clockwise") }
                 }.padding()
             }
         } detail: {
-            if let selected {
-                VStack(spacing: 0) {
-                    HStack {
-                        Text(selected.lastPathComponent + (source != original ? " •" : "")).font(.headline).lineLimit(1).truncationMode(.middle)
-                        Spacer()
-                        Menu("Editor") {
-                            Button(showCommands ? "Hide commands" : "Show commands") { showCommands.toggle() }
-                            Toggle("Runestone", isOn: $advancedEditor)
-                            Toggle("Continue indentation", isOn: $smartIndent)
-                            Toggle("Pair brackets", isOn: $pairBrackets)
-                            Button("Code outline") { showOutline = true }.disabled(loaded != selected)
-                            Button("Inspect symbol") { showInspection = true }.disabled(loaded != selected || preview)
-                            Button("Live language intelligence…") { showLiveIntelligence = true }.disabled(loaded != selected || preview || CodeIntelligence.Language.detect(selected) == .plain)
-                            Button("Remote execution…") { showRemote = true }.disabled(loaded != selected || preview || RemoteRunProtocol.Language.detect(relativeName(selected)) == nil)
-                            Button("Coding Agent…") { showAgent = true }.disabled(loaded != selected || preview || selected.pathExtension.lowercased() == "wasm")
-                            Button("Workspace symbols") { if save() { showSymbols = true } }
-                        }
-                        Button { _ = save() } label: {
-                            if horizontalSizeClass == .compact { Image(systemName:"square.and.arrow.down").accessibilityLabel("Save file") }
-                            else { Text("Save") }
-                        }.disabled(loaded != selected)
-                        if ["html", "htm"].contains(selected.pathExtension.lowercased()) {
-                            Button { if save() { preview.toggle() } } label: {
-                                if horizontalSizeClass == .compact { Image(systemName:preview ? "chevron.left.forwardslash.chevron.right" : "eye").accessibilityLabel(preview ? "Editor" : "Preview") }
-                                else { Text(preview ? "Editor" : "Preview") }
-                            }.disabled(loaded != selected)
-                        }
-                    }.padding(horizontalSizeClass == .compact ? 8 : 16)
-                    #if NATIVE_WASM
-                    if selected.pathExtension.lowercased() == "wasm" {
-                        VStack(spacing:16) {
-                            Image(systemName:"cpu").font(.largeTitle)
-                            Text("WebAssembly binary").font(.headline)
-                            Text("Open Commands → Run Wasm to inspect and invoke a numeric function.").font(.caption)
-                            Button("Open Commands") { showCommands = true }
-                        }.frame(maxWidth:.infinity,maxHeight:.infinity)
-                    } else if preview { WebPreview(file: selected, root: root) }
-                    else if loaded == selected {
-                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 }).id(selected) }
-                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 }).id(selected) }
+            GeometryReader { geometry in
+                HStack(spacing:0) {
+                    editorPane.frame(maxWidth:.infinity,maxHeight:.infinity)
+                    if showChat && horizontalSizeClass != .compact && geometry.size.width>=490 {
+                        Rectangle().fill(Color.secondary.opacity(0.18)).frame(width:6).contentShape(Rectangle())
+                            .gesture(DragGesture(minimumDistance:0).onChanged{v in
+                                if dragStartWidth==nil{dragStartWidth=chatWidth}
+                                chatWidth=max(240,min(460,(dragStartWidth ?? chatWidth)-v.translation.width))
+                            }.onEnded{_ in dragStartWidth=nil})
+                        chatPane.frame(width:min(chatWidth,max(240,geometry.size.width-250)))
                     }
-                    #else
-                    if preview { WebPreview(file: selected, root: root) }
-                    else if loaded == selected {
-                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 }).id(selected) }
-                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 }).id(selected) }
-                    }
-                    #endif
-                }
-            } else { ContentUnavailableView("Select a file", systemImage: "doc.text") }
+                }.onChange(of:geometry.size.width,initial:true){_,width in detailWidth=width}
+            }
         }
+        .sheet(isPresented:$showCompactChat) { NavigationStack { chatPane.navigationTitle("AI Chat").toolbar{Button("Done"){showCompactChat=false}} } }
+        .sheet(isPresented:$showQuickOpen) { QuickOpenView(paths:files.map{relativeName($0)},open:openPath) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if showCommands {
                 VStack(spacing: 0) {
@@ -137,14 +117,23 @@ struct WorkspaceView: View {
                 }.frame(height: horizontalSizeClass == .compact ? min(commandHeight, 220) : commandHeight).background(.regularMaterial)
             }
         }
-        .alert("New file", isPresented: $showCreate) {
+        .alert(createFolderMode ? "New folder":"New file", isPresented: $showCreate) {
             TextField("src/main.py", text: $name)
             Button("Create") { create() }
             Button("Cancel", role: .cancel) {}
         }
+        .alert("Rename file",isPresented:$showRename) {
+            TextField("New name",text:$renameName)
+            Button("Rename"){renameSelected()}
+            Button("Cancel",role:.cancel){}
+        }
+        .confirmationDialog("Delete \(deleteEntry?.path ?? "item")?",isPresented:$showDelete,titleVisibility:.visible){
+            Button("Delete",role:.destructive){deleteSelected()}
+            Button("Cancel",role:.cancel){}
+        } message:{Text("This removes the file or empty folder from your workspace. This cannot be undone.")}
         #if NATIVE_GIT
         .sheet(isPresented: $showGit) {
-            SourceControlView(root: root, selectedPath: selected.map { relativeName($0) }, beforeRun: { save() }, afterSwitch: { selected = nil; loaded = nil; original = ""; source = ""; refresh() })
+            SourceControlView(root: root, selectedPath: selected.map { relativeName($0) }, beforeRun: { save() }, afterSwitch: { selected = nil; loaded = nil; original = ""; source = ""; tabs=[]; refresh() })
         }
         #endif
         .sheet(isPresented: $showSearch) {
@@ -236,14 +225,15 @@ struct WorkspaceView: View {
             let base = root
             let scan = Task.detached(priority: .utility) {
                 try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-                return try WorkspaceFiles.list(root: base)
+                return try WorkspaceFiles.explorer(root: base)
             }
             do {
                 let listing = try await withTaskCancellationHandler {
                     try await scan.value
                 } onCancel: { scan.cancel() }
                 try Task.checkCancellation()
-                files = listing
+                files = listing.files
+                explorerEntries=listing.entries;explorerLimited=listing.limited
                 workspaceReady = true
                 indexRevision = UUID()
             } catch is CancellationError {} catch {
@@ -269,6 +259,7 @@ struct WorkspaceView: View {
             preview = false
             if let new {
                 compactColumn = .detail
+                if !tabs.contains(new) {if tabs.count>=32 {tabs.removeFirst()};tabs.append(new)}
                 do {
                     let values = try new.resourceValues(forKeys: [.isSymbolicLinkKey, .fileSizeKey])
                     guard try WorkspaceFiles.safeFile(root: root, file: new), values.isSymbolicLink != true, (values.fileSize ?? Int.max) <= 2_000_000 else { throw CocoaError(.fileReadUnsupportedScheme) }
@@ -293,6 +284,128 @@ struct WorkspaceView: View {
             Button("OK") { error = nil }
         } message: { Text(error ?? "") }
     }
+    private var editorPane:some View {
+        VStack(spacing:0) {
+            if !tabs.isEmpty {
+                WorkspaceTabsView(tabs:tabs,selected:selected,dirty:source != original,select:openFile,close:closeTab)
+                Divider()
+            }
+            if let selected {
+                VStack(spacing:0) {
+                    HStack {
+                        Text(selected.lastPathComponent + (source != original ? " •" : "")).font(.headline).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button { if horizontalSizeClass == .compact || detailWidth<490 {showCompactChat=true}else{showChat.toggle()} } label:{Image(systemName:"bubble.left.and.bubble.right").accessibilityLabel("AI Chat")}
+                        Menu("Editor") {
+                            Button(showCommands ? "Hide commands" : "Show commands") { showCommands.toggle() }
+                            Toggle("Runestone", isOn: $advancedEditor)
+                            Toggle("Continue indentation", isOn: $smartIndent)
+                            Toggle("Pair brackets", isOn: $pairBrackets)
+                            Button("Code outline") { showOutline = true }.disabled(loaded != selected)
+                            Button("Inspect symbol") { showInspection = true }.disabled(loaded != selected || preview)
+                            Button("Live language intelligence…") { showLiveIntelligence = true }.disabled(loaded != selected || preview || CodeIntelligence.Language.detect(selected) == .plain)
+                            Button("Remote execution…") { showRemote = true }.disabled(loaded != selected || preview || RemoteRunProtocol.Language.detect(relativeName(selected)) == nil)
+                            Button("Open AI Chat…") { if horizontalSizeClass == .compact || detailWidth<490 {showCompactChat=true}else{showChat=true} }
+                            Button("Advanced Coding Agent…") { showAgent = true }.disabled(loaded != selected || preview || selected.pathExtension.lowercased() == "wasm")
+                            Button("Workspace symbols") { if save() { showSymbols = true } }
+                        }
+                        Button { _ = save() } label: {
+                            if horizontalSizeClass == .compact { Image(systemName:"square.and.arrow.down").accessibilityLabel("Save file") }
+                            else { Text("Save") }
+                        }.disabled(loaded != selected).keyboardShortcut("s",modifiers:.command)
+                        if ["html", "htm"].contains(selected.pathExtension.lowercased()) {
+                            Button { if save() { preview.toggle() } } label: {
+                                if horizontalSizeClass == .compact { Image(systemName:preview ? "chevron.left.forwardslash.chevron.right" : "eye").accessibilityLabel(preview ? "Editor" : "Preview") }
+                                else { Text(preview ? "Editor" : "Preview") }
+                            }.disabled(loaded != selected)
+                        }
+                    }.padding(horizontalSizeClass == .compact ? 8 : 16)
+                    #if NATIVE_WASM
+                    if selected.pathExtension.lowercased() == "wasm" {
+                        VStack(spacing:16) {
+                            Image(systemName:"cpu").font(.largeTitle)
+                            Text("WebAssembly binary").font(.headline)
+                            Text("Open Commands → Run Wasm to inspect and invoke a numeric function.").font(.caption)
+                            Button("Open Commands") { showCommands = true }
+                        }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                    } else if preview { WebPreview(file: selected, root: root) }
+                    else if loaded == selected {
+                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 }).id(selected) }
+                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 }).id(selected) }
+                    }
+                    #else
+                    if preview { WebPreview(file: selected, root: root) }
+                    else if loaded == selected {
+                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 }).id(selected) }
+                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 }).id(selected) }
+                    }
+                    #endif
+
+                    HStack(spacing:8) {
+                        Text(relativeName(selected)).lineLimit(1)
+                        Spacer()
+                        Text(CodeIntelligence.Language.detect(selected).rawValue.uppercased())
+                        Text("Ln "+String(source.utf16.prefix(max(0,min(cursorOffset,source.utf16.count))).filter{$0==10}.count+1))
+                        Text(source != original ? "Unsaved":"Saved")
+                    }.font(.caption2).foregroundStyle(.secondary).padding(6).background(.bar)
+                }
+            } else {
+                ContentUnavailableView("Select a file",systemImage:"doc.text",description:Text("Use the Explorer or Quick Open (⌘P)."))
+            }
+        }
+    }
+    private var chatPane:some View {
+        WorkspaceChatView(path:loaded.map{relativeName($0)},source:loaded != nil && loaded==selected && !preview ? source:nil,
+                          apply:{path,before,replacement in
+            guard let loaded,selected==loaded,relativeName(loaded)==path,
+                  (try? AgentProtocol.validateEdit(expected:before,current:source,replacement:replacement)) != nil else {return false}
+            source=replacement;editorJump=EditorJump(line:1);cursorOffset=0;return true
+        },advanced:{showCompactChat=false;showChat=false;showAgent=true},close:{showChat=false;showCompactChat=false})
+    }
+    private func openPath(_ path:String) {
+        guard let file=files.first(where:{relativeName($0)==path}) else{return}
+        openFile(file)
+    }
+    private func openFile(_ file:URL) {
+        guard save() else{return}
+        if !tabs.contains(file) {
+            if tabs.count>=32 {tabs.removeFirst()}
+            tabs.append(file)
+        }
+        selected=file;compactColumn = .detail
+    }
+    private func closeTab(_ file:URL) {
+        guard selected != file || save() else{return}
+        let index=tabs.firstIndex(of:file) ?? 0
+        tabs.removeAll{$0==file}
+        if selected==file {selected=tabs.isEmpty ? nil:tabs[min(index,tabs.count-1)]}
+    }
+    private func prepareCreate(_ parent:String,_ folder:Bool) {
+        name=parent.isEmpty ? "":parent+"/"
+        createFolderMode=folder;showCreate=true
+    }
+    private func renameSelected() {
+        guard let path=renamePath,save(),let lease=RuntimeGate.shared.acquire() else{return}
+        defer{RuntimeGate.shared.release(lease)}
+        do {
+            let old=root.appendingPathComponent(path)
+            let new=try WorkspaceFiles.renameFile(root:root,path:path,newName:renameName)
+            tabs=tabs.map{$0==old ? new:$0}
+            if selected==old {selected=new}
+            refresh()
+        }catch{self.error=error.localizedDescription}
+    }
+    private func deleteSelected() {
+        guard let item=deleteEntry,save(),let lease=RuntimeGate.shared.acquire() else{return}
+        defer{RuntimeGate.shared.release(lease)}
+        do {
+            try WorkspaceFiles.removeEntry(root:root,path:item.path,directory:item.directory)
+            let file=root.appendingPathComponent(item.path)
+            tabs.removeAll{$0==file}
+            if selected==file{selected=tabs.last}
+            refresh()
+        }catch{self.error=item.directory ? "Could not remove folder. Only empty folders can be removed.":error.localizedDescription}
+    }
     private func relativeName(_ file: URL) -> String {
         let base = root.resolvingSymlinksInPath().standardizedFileURL.path + "/"
         let path = file.resolvingSymlinksInPath().standardizedFileURL.path
@@ -306,8 +419,8 @@ struct WorkspaceView: View {
         guard save() else { return }
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            let url = try WorkspaceFiles.create(root: root, path: clean)
-            name = ""; refresh(); selected = url
+            if createFolderMode { _=try WorkspaceFiles.createFolder(root:root,path:clean);name="";refresh() }
+            else { let url=try WorkspaceFiles.create(root:root,path:clean);name="";refresh();selected=url }
         }
         catch { self.error = error.localizedDescription }
     }
@@ -323,7 +436,7 @@ struct WorkspaceView: View {
                 error = "Workspace path validation failed: " + relativeName(loaded)
                 return false
             }
-            guard try String(contentsOf: loaded, encoding: .utf8) == original else {
+            guard try Data(contentsOf:loaded) == Data(original.utf8) else {
                 error = "File changed outside PocketDev. Copy your edits before reopening."
                 return false
             }

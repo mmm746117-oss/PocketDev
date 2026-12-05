@@ -20,3 +20,5 @@ Use the GitHub Actions unsigned IPA workflow. Full device builds are experimenta
 - [Release gates](RELEASE_CHECKLIST.md)
 
 No mandatory paid service. Optional provider APIs may charge usage fees. Remote execution requires a trusted isolated computer; it is not a sandbox.
+
+Workspace Pro development: folder tree, file tabs, quick-open, docked BYOK chat and responsive panels are being integrated. See PROJECT_STATUS.md for qualification evidence; do not assume VS Code extension compatibility.

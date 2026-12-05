@@ -21,7 +21,7 @@ struct CommandPanel: View {
     @State private var resetREPL = false
     @State private var scriptArguments = ""
     @State private var scriptInput = ""
-    @State private var liveInput = false
+    @AppStorage("pythonLiveInput") private var liveInput = true
     @State private var waitingForInput = false
     @State private var showScriptOptions = false
     static let python = PythonWorker()

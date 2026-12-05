@@ -2,6 +2,24 @@ import XCTest
 @testable import PocketDev
 
 final class WorkspaceTests: XCTestCase {
+    func testExplorerFoldersAndSafeOperations() throws {
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        defer{try? FileManager.default.removeItem(at:root)}
+        _=try WorkspaceFiles.create(root:root,path:"src/main.py")
+        _=try WorkspaceFiles.createFolder(root:root,path:"empty")
+        _=try WorkspaceFiles.create(root:root,path:"readme.txt")
+        let listing=try WorkspaceFiles.explorer(root:root)
+        XCTAssertEqual(WorkspaceFiles.visibleEntries(listing.entries,expanded:[]).map(\.path),["empty","src","readme.txt"])
+        XCTAssertEqual(WorkspaceFiles.visibleEntries(listing.entries,expanded:["src"]).map(\.path),["empty","src","src/main.py","readme.txt"])
+        XCTAssertThrowsError(try WorkspaceFiles.removeEntry(root:root,path:"src",directory:true))
+        XCTAssertThrowsError(try WorkspaceFiles.renameFile(root:root,path:"src/main.py",newName:"../escape"))
+        let moved=try WorkspaceFiles.renameFile(root:root,path:"src/main.py",newName:"app.py")
+        XCTAssertEqual(moved.lastPathComponent,"app.py")
+        try WorkspaceFiles.removeEntry(root:root,path:"empty",directory:true)
+        XCTAssertThrowsError(try WorkspaceFiles.removeEntry(root:root,path:"../escape",directory:false))
+        XCTAssertEqual(try WorkspaceFiles.explorer(root:root).files.count,2)
+    }
     func testWorkspaceAndCommands() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

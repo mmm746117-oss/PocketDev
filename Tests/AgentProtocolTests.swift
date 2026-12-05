@@ -2,6 +2,15 @@ import XCTest
 @testable import PocketDev
 
 final class AgentProtocolTests: XCTestCase {
+    func testReasoningResponseAndLargerBudget() throws {
+        let url="https://integrate.api.nvidia.com/v1/chat/completions"
+        let payload=try AgentProtocol.payload(provider:.compatible,endpoint:url,key:"fixture-key",model:"fixture/model",mode:.explain,prompt:"Explain",path:"",source:nil,maxTokens:32768)
+        let json=try XCTUnwrap(JSONSerialization.jsonObject(with:payload.body) as? [String:Any])
+        XCTAssertEqual(json["max_tokens"] as? Int,32768)
+        XCTAssertThrowsError(try AgentProtocol.text(provider:.compatible,data:Data(#"{"choices":[{"finish_reason":"length","message":{"content":null,"reasoning_content":"thinking"}}]}"#.utf8))) {error in XCTAssertEqual(error.localizedDescription,AgentProtocol.Failure.truncated.localizedDescription)}
+        XCTAssertThrowsError(try AgentProtocol.text(provider:.compatible,data:Data(#"{"choices":[{"finish_reason":"stop","message":{"content":null,"reasoning_content":"thinking"}}]}"#.utf8)))
+        XCTAssertEqual(try AgentProtocol.text(provider:.compatible,data:Data(#"{"choices":[{"finish_reason":"stop","message":{"content":[{"type":"text","text":"final"}],"reasoning_content":"hidden"}}]}"#.utf8)),"final")
+    }
     func testProviderPayloadAndContextConsent() throws {
         for provider in AgentProtocol.Provider.allCases {
             let result = try AgentProtocol.payload(provider:provider,endpoint:provider.defaultEndpoint,key:"fixture-key",model:"fixture-model",mode:.explain,prompt:"Explain",path:"secret.py",source:nil,maxTokens:1024)

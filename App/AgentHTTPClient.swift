@@ -7,8 +7,8 @@ final class AgentHTTPClient: NSObject, URLSessionTaskDelegate, @unchecked Sendab
     }
     func send(_ payload:AgentProtocol.Payload) async throws -> Data {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 45
-        config.timeoutIntervalForResource = 90
+        config.timeoutIntervalForRequest = 90
+        config.timeoutIntervalForResource = 180
         config.httpShouldSetCookies = false
         config.urlCache = nil
         config.urlCredentialStorage = nil

@@ -15,7 +15,7 @@ enum AgentProtocol {
     }
     enum Mode: String, CaseIterable, Sendable { case explain = "Ask / explain", edit = "Propose edit", batch = "Propose multi-file edits" }
     enum Failure: Error, LocalizedError {
-        case endpoint, credential, model, limit, response, proposal, stale
+        case endpoint, credential, model, limit, response, truncated, reasoningOnly, proposal, stale
         var errorDescription: String? {
             switch self {
             case .endpoint: return "Invalid HTTPS provider endpoint."
@@ -23,6 +23,8 @@ enum AgentProtocol {
             case .model: return "Enter the model identifier from your provider."
             case .limit: return "Request or response exceeds the configured limits."
             case .response: return "Provider returned no complete supported text response."
+            case .truncated: return "The provider reached its output token limit. Increase the token budget or request a smaller change. No edit applied."
+            case .reasoningOnly: return "The provider returned reasoning but no final answer. Try a larger token budget or a non-reasoning model."
             case .proposal: return "Response is not a valid complete-file edit proposal."
             case .stale: return "The editor changed since the request; edit not applied."
             }
@@ -60,7 +62,7 @@ enum AgentProtocol {
     static func payload(provider:Provider,endpoint input:String,key:String,model:String,mode:Mode,
                         prompt:String,path:String,source:String?,maxTokens:Int, contextFiles:[AgentContext.Snapshot] = [], history:[AgentContext.Turn] = [], diagnosticSummary:String? = nil) throws -> Payload {
         guard (8...512).contains(key.utf8.count), key.utf8.allSatisfy({(33...126).contains($0)}) else { throw Failure.credential }
-        guard (256...8192).contains(maxTokens), !prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+        guard (256...32768).contains(maxTokens), !prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
               prompt.utf8.count <= 16384, path.utf8.count <= 1024, (source?.utf8.count ?? 0) <= 65536 else { throw Failure.limit }
         guard mode == .explain || source != nil else { throw Failure.proposal }
         guard mode != .batch || !contextFiles.isEmpty else { throw Failure.proposal }
@@ -107,17 +109,25 @@ enum AgentProtocol {
         switch provider {
         case .compatible:
             let choice = (o["choices"] as? [[String:Any]])?.first
-            guard choice?["finish_reason"] as? String == "stop" else { throw Failure.response }
-            result = (choice?["message"] as? [String:Any])?["content"] as? String
+            let finish=choice?["finish_reason"] as? String
+            if finish=="length" {throw Failure.truncated}
+            guard finish=="stop",let message=choice?["message"] as? [String:Any] else {throw Failure.response}
+            if let text=message["content"] as? String, !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {result=text}
+            else if let parts=message["content"] as? [[String:Any]] {
+                result=parts.filter{$0["type"] as? String=="text"}.compactMap{$0["text"] as? String}.joined(separator:"\n")
+            } else if let reasoning=message["reasoning_content"] as? String,!reasoning.isEmpty {throw Failure.reasoningOnly}
+            else {result=nil}
         case .anthropic:
+            if o["stop_reason"] as? String == "max_tokens" {throw Failure.truncated}
             guard o["stop_reason"] as? String == "end_turn" else { throw Failure.response }
             result = (o["content"] as? [[String:Any]])?.filter{$0["type"] as? String == "text"}.compactMap{$0["text"] as? String}.joined(separator:"\n")
         case .gemini:
             let candidate = (o["candidates"] as? [[String:Any]])?.first
+            if candidate?["finishReason"] as? String == "MAX_TOKENS" {throw Failure.truncated}
             guard candidate?["finishReason"] as? String == "STOP" else { throw Failure.response }
             result = ((candidate?["content"] as? [String:Any])?["parts"] as? [[String:Any]])?.filter{$0["thought"] as? Bool != true}.compactMap{$0["text"] as? String}.joined(separator:"\n")
         }
-        guard let result, !result.isEmpty, result.utf8.count <= 131072 else { throw Failure.response }
+        guard let result, !result.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, result.utf8.count <= 131072 else { throw Failure.response }
         return result
     }
     static func proposal(_ text:String) throws -> Proposal {
