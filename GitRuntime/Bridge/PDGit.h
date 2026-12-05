@@ -13,4 +13,6 @@ NSString *PDGitUnstageAll(NSURL *root, int *status);
 NSString *PDGitRemoteProbe(NSString *url, int *status);
 NSString *PDGitClone(NSURL *root, NSString *url, NSString *folder, NSString *username, NSString *token, int *status);
 NSString *PDGitFetch(NSURL *root, NSString *username, NSString *token, int *status);
+NSString *PDGitPull(NSURL *root, NSString *username, NSString *token, int *status);
+NSString *PDGitPush(NSURL *root, NSString *username, NSString *token, int *status);
 NS_ASSUME_NONNULL_END
