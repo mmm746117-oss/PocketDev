@@ -70,7 +70,10 @@ enum DiagnosticSuite {
             guard let lease = RuntimeGate.shared.acquire() else { throw NSError(domain: "Runtime busy", code: 1) }
             defer { RuntimeGate.shared.release(lease) }
             let library = Bundle.main.resourceURL!.appendingPathComponent("python3.13")
-            let actual = await CommandPanel.python.execute(source: "import math\nprint(sum(range(101)), math.isqrt(81))", library: library)
+            PDResetPythonConsole()
+            defer { PDResetPythonConsole() }
+            let status = await CommandPanel.python.execute(source: "import math\nprint(sum(range(101)), math.isqrt(81))", library: library)
+            let actual = PDDrainPythonOutput() + status
             try require(actual.contains("5050 9") && !actual.contains("[exit"), actual)
             return actual
         })
