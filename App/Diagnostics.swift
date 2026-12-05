@@ -273,6 +273,18 @@ enum DiagnosticSuite {
             try require(denied && traversal && LSPBridgeRequest.insertionCandidates(items,prefix:"pr") == ["print"], "Unsafe bridge request or completion accepted")
             return "HTTPS-only endpoint, traversal rejection and plain-identifier insertion verified. No network request or source upload."
         })
+        results.append(await check("JavaScript nested CommonJS entry and arguments") {
+            let entry = try WorkspaceFiles.create(root:root,path:"js-entry/sub/main.js")
+            let sibling = try WorkspaceFiles.create(root:root,path:"js-entry/lib/index.cjs")
+            try Data("module.exports = {answer: 42};".utf8).write(to:sibling)
+            let source = "console.log(require('../lib').answer, __filename, __dirname, process.argv[2]);"
+            try Data(source.utf8).write(to:entry)
+            let js = JavaScriptRuntime(root:root)
+            let result = await js.execute(source,entryPath:"js-entry/sub/main.js",arguments:["hello"])
+            let denied = await js.execute("require('../../../outside')",entryPath:"js-entry/sub/main.js")
+            try require(result.succeeded && result.output.contains("42 js-entry/sub/main.js js-entry/sub hello") && !denied.succeeded,"Nested entry or traversal test failed: " + result.output)
+            return "Real JavaScriptCore CommonJS nested directory lookup, process.argv, relative metadata and traversal denial passed."
+        })
         #if NATIVE_WASM
         results.append(await check("Native WebAssembly interpreter") {
             let sum = await WasmRuntime.execute(bytes:WasmRuntime.addFixture,export:"add",args:[19,23])

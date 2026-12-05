@@ -73,7 +73,7 @@ struct WorkspaceView: View {
                             Toggle("Pair brackets", isOn: $pairBrackets)
                             Button("Code outline") { showOutline = true }.disabled(loaded != selected)
                             Button("Inspect symbol") { showInspection = true }.disabled(loaded != selected || preview)
-                            Button("Live language intelligence…") { showLiveIntelligence = true }.disabled(loaded != selected || preview)
+                            Button("Live language intelligence…") { showLiveIntelligence = true }.disabled(loaded != selected || preview || CodeIntelligence.Language.detect(selected) == .plain)
                             Button("Workspace symbols") { if save() { showSymbols = true } }
                         }
                         Button("Save") { _ = save() }.disabled(loaded != selected)

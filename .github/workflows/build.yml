@@ -89,6 +89,10 @@ jobs:
       - name: Prepare native Wasmi interpreter
         if: (inputs.native_git || github.event_name == 'push')
         run: bash Scripts/build_wasm_ios.sh
+      - name: JavaScriptCore runtime smoke test
+        run: |
+          swiftc -parse-as-library App/WorkspaceFiles.swift App/RuntimeGate.swift App/JavaScriptRuntime.swift Scripts/JavaScriptSmoke.swift -framework JavaScriptCore -o /tmp/pocketdev-js-smoke
+          /tmp/pocketdev-js-smoke
       - name: Generate project
         run: |
           if [ '${{ (inputs.native_git || github.event_name == 'push') }}' = 'true' ]; then

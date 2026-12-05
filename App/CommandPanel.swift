@@ -9,6 +9,8 @@ struct CommandPanel: View {
     #endif
     @State private var useJavaScript = false
     @State private var resetJavaScript = false
+    @State private var showJavaScriptOptions = false
+    @State private var javaScriptArguments = ""
     @State private var javascript: JavaScriptRuntime
     #if NATIVE_SHELL
     @State private var nativeEngine: NativeShellBackend
@@ -89,8 +91,9 @@ struct CommandPanel: View {
                     Button("Options") { showScriptOptions = true }.disabled(running)
                 }
                 #endif
-                if useJavaScript, let selectedScript, selectedScript.pathExtension.lowercased() == "js" {
+                if useJavaScript, let selectedScript, ["js","cjs"].contains(selectedScript.pathExtension.lowercased()) {
                     Button { runJavaScriptFile(selectedScript) } label: { Label("Run file", systemImage: "play.fill") }.disabled(running)
+                    Button("JS options") { showJavaScriptOptions = true }.disabled(running)
                 }
                 #if NATIVE_WASM
                 if let selectedScript, selectedScript.pathExtension.lowercased() == "wasm" {
@@ -142,6 +145,14 @@ struct CommandPanel: View {
             if let selectedScript { WasmRunnerView(file:selectedScript,root:root) }
         }
         #endif
+        .sheet(isPresented:$showJavaScriptOptions) {
+            NavigationStack {
+                Form {
+                    Section("Arguments (one per line)") { TextEditor(text:$javaScriptArguments).frame(minHeight:100) }
+                    Text("CommonJS local files, JSON modules and process.argv only. Not Node.js or npm.").font(.caption)
+                }.navigationTitle("JavaScript run options").toolbar { Button("Done") { showJavaScriptOptions = false } }
+            }
+        }
         .sheet(isPresented: $showRuntimes) {
             NavigationStack {
                 Form {
@@ -306,17 +317,21 @@ struct CommandPanel: View {
                 return
             }
             let source = try String(contentsOf: file, encoding: .utf8)
-            runJavaScript(source, fresh: true)
+            let base = root.resolvingSymlinksInPath().standardizedFileURL.path + "/"
+            let full = file.resolvingSymlinksInPath().standardizedFileURL.path
+            guard full.hasPrefix(base) else { return }
+            let args = javaScriptArguments.isEmpty ? [] : javaScriptArguments.components(separatedBy:"\n")
+            runJavaScript(source, fresh:true, entryPath:String(full.dropFirst(base.count)), arguments:args)
         } catch { transcript += "\n" + error.localizedDescription }
     }
-    private func runJavaScript(_ source: String, fresh: Bool = false) {
+    private func runJavaScript(_ source: String, fresh: Bool = false, entryPath: String? = nil, arguments: [String] = []) {
         running = true
         let reset = !fresh && resetJavaScript
         if !fresh { resetJavaScript = false }
         Task { @MainActor in
             defer { running = false }
             let runtime = fresh ? JavaScriptRuntime(root: root) : javascript
-            let result = await runtime.execute(source, reset: reset)
+            let result = await runtime.execute(source, reset: reset, entryPath:entryPath, arguments:arguments)
             transcript += "\n" + result.output + (result.succeeded ? "" : "[JavaScript failed]\n")
             if transcript.count > 65536 { transcript = String(transcript.suffix(65536)) }
         }
