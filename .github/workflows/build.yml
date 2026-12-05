@@ -45,8 +45,16 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install 'python-lsp-server==1.12.2' 'jedi==0.19.2'
       - run: python Scripts/test_lsp_bridge.py
+  wasm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo test --manifest-path WasmRuntime/Cargo.toml --release
   build:
-    needs: [core, lsp]
+    needs: [core, lsp, wasm]
     runs-on: macos-15
     timeout-minutes: 25
     steps:
@@ -78,6 +86,9 @@ jobs:
       - name: Prepare pinned Git runtime
         if: (inputs.native_git || github.event_name == 'push')
         run: bash Scripts/build_git_ios.sh
+      - name: Prepare native Wasmi interpreter
+        if: (inputs.native_git || github.event_name == 'push')
+        run: bash Scripts/build_wasm_ios.sh
       - name: Generate project
         run: |
           if [ '${{ (inputs.native_git || github.event_name == 'push') }}' = 'true' ]; then

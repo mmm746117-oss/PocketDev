@@ -81,11 +81,26 @@ struct WorkspaceView: View {
                             Button(preview ? "Editor" : "Preview") { if save() { preview.toggle() } }.disabled(loaded != selected)
                         }
                     }.padding()
+                    #if NATIVE_WASM
+                    if selected.pathExtension.lowercased() == "wasm" {
+                        VStack(spacing:16) {
+                            Image(systemName:"cpu").font(.largeTitle)
+                            Text("WebAssembly binary").font(.headline)
+                            Text("Open Commands → Run Wasm to invoke an exported i32 function.").font(.caption)
+                            Button("Open Commands") { showCommands = true }
+                        }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                    } else if preview { WebPreview(file: selected, root: root) }
+                    else if loaded == selected {
+                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 }).id(selected) }
+                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 }).id(selected) }
+                    }
+                    #else
                     if preview { WebPreview(file: selected, root: root) }
                     else if loaded == selected {
                         if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 }).id(selected) }
                         else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 }).id(selected) }
                     }
+                    #endif
                 }
             } else { ContentUnavailableView("Select a file", systemImage: "doc.text") }
         }
@@ -180,6 +195,11 @@ struct WorkspaceView: View {
                 do {
                     let values = try new.resourceValues(forKeys: [.isSymbolicLinkKey, .fileSizeKey])
                     guard try WorkspaceFiles.safeFile(root: root, file: new), values.isSymbolicLink != true, (values.fileSize ?? Int.max) <= 2_000_000 else { throw CocoaError(.fileReadUnsupportedScheme) }
+                    #if NATIVE_WASM
+                    if new.pathExtension.lowercased() == "wasm" {
+                        source = ""; original = ""; loaded = new; pendingSearchJump = nil; return
+                    }
+                    #endif
                     source = try String(contentsOf: new, encoding: .utf8)
                     original = source
                     loaded = new

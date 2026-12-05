@@ -273,6 +273,15 @@ enum DiagnosticSuite {
             try require(denied && traversal && LSPBridgeRequest.insertionCandidates(items,prefix:"pr") == ["print"], "Unsafe bridge request or completion accepted")
             return "HTTPS-only endpoint, traversal rejection and plain-identifier insertion verified. No network request or source upload."
         })
+        #if NATIVE_WASM
+        results.append(await check("Native WebAssembly interpreter") {
+            let sum = await WasmRuntime.execute(bytes:WasmRuntime.addFixture,export:"add",args:[19,23])
+            let spin = await WasmRuntime.execute(bytes:WasmRuntime.spinFixture,export:"spin",args:[])
+            let invalid = await WasmRuntime.execute(bytes:Data("not wasm".utf8),export:"add",args:[])
+            try require(sum.succeeded && sum.output == "42" && !spin.succeeded && spin.output.lowercased().contains("fuel") && !invalid.succeeded, "Wasm result, fuel or validation failed")
+            return "Native import-free Wasm returned 42; infinite loop fuel trap and invalid binary rejected."
+        })
+        #endif
         return results
     }
 }

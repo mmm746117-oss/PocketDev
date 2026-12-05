@@ -4,6 +4,9 @@ struct CommandPanel: View {
     @State private var engine: CommandSession
     @State private var running = false
     @State private var showRuntimes = false
+    #if NATIVE_WASM
+    @State private var showWasm = false
+    #endif
     @State private var useJavaScript = false
     @State private var resetJavaScript = false
     @State private var javascript: JavaScriptRuntime
@@ -89,6 +92,11 @@ struct CommandPanel: View {
                 if useJavaScript, let selectedScript, selectedScript.pathExtension.lowercased() == "js" {
                     Button { runJavaScriptFile(selectedScript) } label: { Label("Run file", systemImage: "play.fill") }.disabled(running)
                 }
+                #if NATIVE_WASM
+                if let selectedScript, selectedScript.pathExtension.lowercased() == "wasm" {
+                    Button("Run Wasm") { if beforeRun() { showWasm = true } }.disabled(running)
+                }
+                #endif
                 Spacer(minLength: 0)
                 if running { ProgressView().controlSize(.small) }
                 if canSendInput { Text("Input").foregroundStyle(.secondary) }
@@ -129,6 +137,11 @@ struct CommandPanel: View {
             input = ""
             transcript = String((transcript + "\n--- " + title + " ---\n").suffix(65536))
         }
+        #if NATIVE_WASM
+        .sheet(isPresented: $showWasm) {
+            if let selectedScript { WasmRunnerView(file:selectedScript,root:root) }
+        }
+        #endif
         .sheet(isPresented: $showRuntimes) {
             NavigationStack {
                 Form {
@@ -145,6 +158,9 @@ struct CommandPanel: View {
                         LabeledContent("CPython", value: "Not bundled")
                         #endif
                         LabeledContent("JavaScriptCore", value: "System framework")
+                        #if NATIVE_WASM
+                        LabeledContent("WebAssembly", value: "Wasmi interpreter")
+                        #endif
                     }
                     Section("Current session") {
                         LabeledContent("Selected", value: runtimeTitle)

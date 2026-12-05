@@ -61,8 +61,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.pocketdev.workspace
         SWIFT_OBJC_BRIDGING_HEADER: GitRuntime/Bridge/PocketDevGitBridge.h
         HEADER_SEARCH_PATHS: '$(inherited) $(SRCROOT)/GitRuntime/Prepared/include'
-        OTHER_LDFLAGS: '$(inherited) $(SRCROOT)/GitRuntime/Prepared/libgit2.a -framework Security -framework CoreFoundation'
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) NATIVE_SHELL NATIVE_PYTHON NATIVE_GIT'
+        OTHER_LDFLAGS: '$(inherited) $(SRCROOT)/GitRuntime/Prepared/libgit2.a $(SRCROOT)/WasmRuntime/Prepared/libpocketdev_wasm.a -framework Security -framework CoreFoundation'
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) NATIVE_SHELL NATIVE_PYTHON NATIVE_GIT NATIVE_WASM'
         PRODUCT_NAME: PocketDev
         INFOPLIST_KEY_CFBundleDisplayName: PocketDev
         INFOPLIST_KEY_CFBundleName: PocketDev
@@ -82,7 +82,7 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) NATIVE_SHELL NATIVE_PYTHON NATIVE_GIT'
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: '$(inherited) NATIVE_SHELL NATIVE_PYTHON NATIVE_GIT NATIVE_WASM'
 schemes:
   PocketDev:
     build:
