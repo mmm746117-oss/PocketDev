@@ -393,6 +393,13 @@ enum DiagnosticSuite {
             try require(EditorFind.lineOffset(source,line:2)==20,"CRLF line offset mismatch")
             return "Whole-word search, case matching, UTF-16 ranges, replacement and CRLF navigation verified."
         })
+        results.append(await check("Editor snippets and JSON formatting") {
+            let rows=[EditorProductivity.Snippet(name:"Print",body:"print(42)")]
+            let decoded=EditorProductivity.decodeSnippets(try EditorProductivity.encodeSnippets(rows))
+            let formatted=try EditorProductivity.formatJSON(#"{"a":1e+03,"a":-0}"#,indent:2)
+            try require(decoded==rows && formatted=="{\n  \"a\": 1e+03,\n  \"a\": -0\n}\n","Snippet persistence or JSON token preservation failure")
+            return "Snippet serialization and whitespace-only JSON formatting verified."
+        })
         return results
     }
 }
