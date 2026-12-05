@@ -70,7 +70,7 @@ struct WorkspaceView: View {
                     }.padding()
                     if preview { WebPreview(file: selected, root: root) }
                     else if loaded == selected {
-                        if advancedEditor { CodeEditor(text: $source).id(selected) }
+                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected)).id(selected) }
                         else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected)).id(selected) }
                     }
                 }
