@@ -2,6 +2,13 @@
 #include <git2.h>
 #include <git2/sys/errors.h>
 
+static int PDGitNetworkInit(void) {
+    int rc = git_libgit2_init();
+    if (rc < 0) return rc;
+    git_libgit2_opts(GIT_OPT_SET_SERVER_CONNECT_TIMEOUT, 15000);
+    git_libgit2_opts(GIT_OPT_SET_SERVER_TIMEOUT, 30000);
+    return rc;
+}
 static NSString *PDGitError(int code, int *status) {
     *status = code;
     const git_error *error = git_error_last();
@@ -336,7 +343,7 @@ NSString *PDGitRemoteProbe(NSString *url, int *status) {
     NSURLComponents *parts = [NSURLComponents componentsWithString:url];
     if (![parts.scheme.lowercaseString isEqualToString:@"https"] || !parts.host.length ||
         parts.user || parts.password || parts.query || parts.fragment) return @"Use a plain HTTPS repository URL without credentials.";
-    int rc = git_libgit2_init();
+    int rc = PDGitNetworkInit();
     if (rc < 0) return PDGitError(rc, status);
     git_remote *remote = NULL;
     rc = git_remote_create_detached(&remote, url.UTF8String);
@@ -377,7 +384,7 @@ NSString *PDGitClone(NSURL *root, NSString *url, NSString *folder, NSString *use
     NSError *error = nil;
     if (![[NSFileManager defaultManager] createDirectoryAtURL:destination withIntermediateDirectories:NO attributes:nil error:&error])
         return @"Clone destination must be a new folder.";
-    int rc = git_libgit2_init();
+    int rc = PDGitNetworkInit();
     if (rc < 0) return PDGitError(rc, status);
     git_repository *repo = NULL;
     git_clone_options options = GIT_CLONE_OPTIONS_INIT;
@@ -393,7 +400,7 @@ NSString *PDGitClone(NSURL *root, NSString *url, NSString *folder, NSString *use
     return result;
 }
 NSString *PDGitFetch(NSURL *root, NSString *username, NSString *token, int *status) {
-    int rc = git_libgit2_init();
+    int rc = PDGitNetworkInit();
     if (rc < 0) return PDGitError(rc, status);
     git_repository *repo = NULL;
     git_remote *remote = NULL;
@@ -423,7 +430,7 @@ NSString *PDGitFetch(NSURL *root, NSString *username, NSString *token, int *stat
 NSString *PDGitPull(NSURL *root, NSString *username, NSString *token, int *status) {
     NSString *fetch = PDGitFetch(root, username, token, status);
     if (*status) return fetch;
-    int rc = git_libgit2_init();
+    int rc = PDGitNetworkInit();
     if (rc < 0) return PDGitError(rc, status);
     git_repository *repo = NULL;
     git_reference *head = NULL, *upstream = NULL, *updated = NULL;
@@ -480,7 +487,7 @@ static int PDPushStatus(const char *ref, const char *status, void *payload) {
     return 0;
 }
 NSString *PDGitPush(NSURL *root, NSString *username, NSString *token, int *status) {
-    int rc = git_libgit2_init();
+    int rc = PDGitNetworkInit();
     if (rc < 0) return PDGitError(rc, status);
     git_repository *repo = NULL;
     git_remote *remote = NULL;
