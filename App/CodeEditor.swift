@@ -41,6 +41,7 @@ struct CodeEditor: UIViewRepresentable {
         view.smartQuotesType = .no
         view.smartDashesType = .no
         view.editorDelegate = context.coordinator
+        view.inputAccessoryView = context.coordinator.accessory
         return view
     }
     func updateUIView(_ view: Runestone.TextView, context: Context) {
@@ -49,9 +50,55 @@ struct CodeEditor: UIViewRepresentable {
     }
     final class Coordinator: NSObject, TextViewDelegate {
         var parent: CodeEditor
+        weak var activeView: Runestone.TextView?
+        private var task: Task<Void, Never>?
+        private var candidates: [String] = []
+        private var snapshot = ""
+        private var cursor = 0
+        private var prefix = ""
+        lazy var accessory: UIToolbar = {
+            let bar = UIToolbar()
+            bar.sizeToFit()
+            return bar
+        }()
         init(_ parent: CodeEditor) { self.parent = parent }
         func textViewDidChange(_ textView: Runestone.TextView) {
             parent.text = textView.text
+            schedule(textView)
+        }
+        func textViewDidChangeSelection(_ textView: Runestone.TextView) { schedule(textView) }
+        func textViewDidBeginEditing(_ textView: Runestone.TextView) { schedule(textView) }
+        func textViewDidEndEditing(_ textView: Runestone.TextView) { task?.cancel(); candidates = []; accessory.items = []; activeView = nil }
+        private func schedule(_ view: Runestone.TextView) {
+            task?.cancel()
+            candidates = []; accessory.items = []
+            activeView = view
+            guard view.isFirstResponder, view.markedTextRange == nil, view.selectedRange.length == 0, parent.language != .plain else { return }
+            let source = view.text
+            let end = view.selectedRange.location
+            guard let token = CompletionPrefix.extract(source, cursor: end) else { return }
+            let language = parent.language
+            task = Task { @MainActor [weak self, weak view] in
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled else { return }
+                let matches = await Task.detached(priority: .userInitiated) {
+                    CodeIntelligence.completions(prefix: token, symbols: CodeIntelligence.symbols(in: source, language: language), language: language)
+                }.value
+                guard !Task.isCancelled, let self, let view, view.isFirstResponder, view.text == source, view.selectedRange == NSRange(location: end, length: 0), view.markedTextRange == nil else { return }
+                self.snapshot = source; self.cursor = end; self.prefix = token
+                self.candidates = Array(matches.prefix(4))
+                self.accessory.items = self.candidates.enumerated().map { index, candidate in
+                    let item = UIBarButtonItem(title: candidate, style: .plain, target: self, action: #selector(self.accept(_:)))
+                    item.tag = index
+                    return item
+                }
+            }
+        }
+        @objc private func accept(_ item: UIBarButtonItem) {
+            guard let view = activeView, candidates.indices.contains(item.tag), view.text == snapshot, view.selectedRange == NSRange(location: cursor, length: 0), view.markedTextRange == nil else { return }
+            let suffix = String(candidates[item.tag].dropFirst(prefix.count))
+            candidates = []; accessory.items = []
+            view.insertText(suffix)
         }
     }
 }
@@ -113,12 +160,8 @@ struct BasicCodeEditor: UIViewRepresentable {
             clearSuggestions()
             guard view.isFirstResponder, view.markedTextRange == nil, view.selectedRange.length == 0, parent.language != .plain else { return }
             let source = view.text ?? ""
-            let ns = source as NSString
             let end = view.selectedRange.location
-            guard end <= ns.length, source.utf8.count <= 1_048_576 else { return }
-            let start = max(0, end - 128)
-            let token = String(ns.substring(with: NSRange(location: start, length: end - start)).reversed().prefix { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "$" }.reversed())
-            guard !token.isEmpty else { return }
+            guard let token = CompletionPrefix.extract(source, cursor: end) else { return }
             let language = parent.language
             completionTask = Task { @MainActor [weak self, weak view] in
                 try? await Task.sleep(nanoseconds: 150_000_000)
@@ -185,5 +228,14 @@ struct EditorJump {
             offset = next
         }
         return NSRange(location: offset, length: 0)
+    }
+}
+
+enum CompletionPrefix {
+    static func extract(_ source: String, cursor: Int) -> String? {
+        guard source.utf8.count <= 1_048_576, cursor >= 0, cursor <= source.utf16.count,
+              let index = String.Index(utf16Offset: cursor, in: source).samePosition(in: source) else { return nil }
+        let token = String(source[..<index].reversed().prefix(129).prefix { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "$" }.reversed())
+        return token.isEmpty || token.count > 128 ? nil : token
     }
 }
