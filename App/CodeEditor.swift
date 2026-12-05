@@ -33,6 +33,8 @@ struct CodeEditor: UIViewRepresentable {
         if let grammar {
             view.setState(TextViewState(text: text, theme: DefaultTheme(), language: grammar))
         } else { view.text = text }
+        // DefaultTheme uses appearance-sensitive foreground colors. Keep the canvas in the same appearance.
+        view.backgroundColor = .systemBackground
         view.showLineNumbers = true
         view.autocorrectionType = .no
         view.autocapitalizationType = .none
