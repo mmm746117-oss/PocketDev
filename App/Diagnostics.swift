@@ -56,7 +56,18 @@ enum DiagnosticSuite {
             try require(result.status == 0, result.output)
             return result.output
         }
-        return [clone, fetch, pull]
+        let safety = await check("Remote destination protection") {
+            let rejected = await child.run(.fetch("diagnostic", "non-secret-test-value", "https://example.invalid/other.git"))
+            try require(rejected.status != 0 && rejected.output.contains("destination mismatch"), rejected.output)
+            let origin = await child.run(.origin)
+            try require(origin.status == 0 && origin.output.contains(url), origin.output)
+            let duplicate = await child.run(.addOrigin("https://example.invalid/other.git"))
+            try require(duplicate.status != 0, "Existing origin replaced")
+            let unchanged = await child.run(.origin)
+            try require(unchanged.status == 0 && unchanged.output == origin.output, unchanged.output)
+            return "Mismatched credentials rejected; existing origin preserved."
+        }
+        return [clone, fetch, pull, safety]
         #else
         return [skip("Online Git")]
         #endif
