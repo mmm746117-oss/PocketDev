@@ -69,7 +69,7 @@ struct WorkspaceView: View {
                     if preview { WebPreview(file: selected, root: root) }
                     else if loaded == selected {
                         if advancedEditor { CodeEditor(text: $source).id(selected) }
-                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent).id(selected) }
+                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, language: .detect(selected)).id(selected) }
                     }
                 }
             } else { ContentUnavailableView("Select a file", systemImage: "doc.text") }
