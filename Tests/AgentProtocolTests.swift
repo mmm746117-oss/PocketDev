@@ -28,6 +28,35 @@ final class AgentProtocolTests: XCTestCase {
         XCTAssertThrowsError(try AgentProtocol.text(provider:.compatible,data:Data(#"{"choices":[{"finish_reason":"length","message":{"content":"partial"}}]}"#.utf8)))
         XCTAssertThrowsError(try AgentProtocol.text(provider:.gemini,data:Data(#"{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"text":"partial"}]}}]}"#.utf8)))
     }
+    func testExplicitContextAndHistory() throws {
+        let file = AgentContext.Snapshot(path:"src/helper.py",text:"def helper(): pass")
+        let turn = AgentContext.Turn(question:"prior question",answer:"prior answer")
+        let p = try AgentProtocol.payload(provider:.compatible,endpoint:AgentProtocol.Provider.compatible.defaultEndpoint,key:"fixture-key",model:"m",mode:.edit,prompt:"fix",path:"main.py",source:"old",maxTokens:1024,contextFiles:[file],history:[turn])
+        let json = String(decoding:p.body,as:UTF8.self)
+        XCTAssertTrue(json.contains("helper.py"))
+        XCTAssertTrue(json.contains("prior question"))
+        XCTAssertThrowsError(try AgentContext.validate([file,file],activePath:"main.py",activeSource:"old"))
+        XCTAssertThrowsError(try AgentContext.validate([file],activePath:"src/helper.py",activeSource:"old"))
+        XCTAssertFalse(AgentContext.validPath("../secret.py"))
+        XCTAssertFalse(AgentContext.validPath("src/.env"))
+        XCTAssertFalse(AgentContext.validPath("src/credentials.json"))
+        XCTAssertEqual(AgentContext.boundedHistory(Array(repeating:turn,count:12)).count,6)
+        XCTAssertTrue(AgentContext.boundedHistory([.init(question:"x",answer:String(repeating:"a",count:32769))]).isEmpty)
+    }
+    func testContextFilesystemBoundaries() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let file = try WorkspaceFiles.create(root:root,path:"src/main.py")
+        try Data("print(42)".utf8).write(to:file)
+        XCTAssertEqual(try AgentContext.read(root:root,path:"src/main.py").text,"print(42)")
+        try FileManager.default.createSymbolicLink(at:root.appendingPathComponent("alias.py"),withDestinationURL:file)
+        XCTAssertThrowsError(try AgentContext.read(root:root,path:"alias.py"))
+        try Data(repeating:65,count:65537).write(to:file)
+        XCTAssertThrowsError(try AgentContext.read(root:root,path:"src/main.py"))
+        try Data([0,1]).write(to:file)
+        XCTAssertThrowsError(try AgentContext.read(root:root,path:"src/main.py"))
+    }
     func testEditValidationAndPreview() throws {
         let p = try AgentProtocol.proposal(#"{"explanation":"fix","replacement":"a\nc\n"}"#)
         XCTAssertEqual(p.replacement,"a\nc\n")

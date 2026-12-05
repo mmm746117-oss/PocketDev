@@ -142,7 +142,7 @@ struct WorkspaceView: View {
         .sheet(isPresented:$showAgent) {
             if let loaded {
                 let snapshot = source
-                CodingAgentView(path:relativeName(loaded),source:snapshot) { replacement in
+                CodingAgentView(path:relativeName(loaded),source:snapshot,root:root,availablePaths:files.map { relativeName($0) }) { replacement in
                     guard self.loaded == loaded, selected == loaded,
                           (try? AgentProtocol.validateEdit(expected:snapshot,current:source,replacement:replacement)) != nil else { return false }
                     source = replacement

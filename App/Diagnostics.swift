@@ -306,6 +306,16 @@ enum DiagnosticSuite {
             try require(!body.contains("private.py") && !body.contains("fixture-key") && stale && proposal.replacement == "new","Agent consent or stale edit validation failed")
             return "Provider payload, omitted file context, strict proposal and stale-edit rejection verified offline. No model call or credential required."
         })
+        results.append(await check("Coding agent reference context boundaries") {
+            let path = "agent-fixture/example.py"
+            let file = try WorkspaceFiles.create(root:root,path:path)
+            try Data("print(42)".utf8).write(to:file)
+            let snapshot = try AgentContext.read(root:root,path:path)
+            let denied = (try? AgentContext.read(root:root,path:"../example.py")) == nil
+            let duplicate = (try? AgentContext.validate([snapshot,snapshot],activePath:"main.py",activeSource:nil)) == nil
+            try require(snapshot.text == "print(42)" && denied && duplicate,"Context boundary failure")
+            return "Explicit text snapshot, traversal rejection and duplicate rejection verified; no API calls."
+        })
         return results
     }
 }
