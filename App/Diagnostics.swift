@@ -316,6 +316,31 @@ enum DiagnosticSuite {
             try require(snapshot.text == "print(42)" && denied && duplicate,"Context boundary failure")
             return "Explicit text snapshot, traversal rejection and duplicate rejection verified; no API calls."
         })
+        results.append(await check("Coding agent approved multi-file changes") {
+            let paths = ["agent-batch/a.py","agent-batch/b.py"]
+            var snapshots:[AgentContext.Snapshot] = []
+            for path in paths {
+                let file = try WorkspaceFiles.create(root:root,path:path)
+                try Data("old".utf8).write(to:file)
+                snapshots.append(.init(path:path,text:"old"))
+            }
+            let plan = try AgentEditBatch.parse(#"{"explanation":"fixture","changes":[{"path":"agent-batch/a.py","replacement":"one"},{"path":"agent-batch/b.py","replacement":"two"}]}"#,allowed:snapshots)
+            do {
+                try AgentEditBatch.apply(root:root,plan:plan,allowed:snapshots) { data,url in
+                    if url.lastPathComponent == "b.py" { throw CocoaError(.fileWriteNoPermission) }
+                    try data.write(to:url,options:.atomic)
+                }
+                throw NSError(domain:"Expected rollback",code:1)
+            } catch let e as AgentEditBatch.Failure {
+                try require(e.message.contains("rolled back"),e.message)
+            }
+            let a = try AgentContext.read(root:root,path:paths[0])
+            try require(a.text == "old","Rollback failed")
+            try AgentEditBatch.apply(root:root,plan:plan,allowed:snapshots)
+            let b = try AgentContext.read(root:root,path:paths[1])
+            try require(b.text == "two","Batch write failed")
+            return "Two-file replacement, injected write failure and rollback verified; no user files or API calls."
+        })
         return results
     }
 }

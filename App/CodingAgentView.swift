@@ -6,6 +6,7 @@ struct CodingAgentView: View {
     let root: URL
     let availablePaths: [String]
     let apply: (String) -> Bool
+    let applyBatch: (AgentEditBatch.Plan,[AgentContext.Snapshot]) throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var provider = AgentProtocol.Provider.compatible
     @State private var endpoint = AgentProtocol.Provider.compatible.defaultEndpoint
@@ -29,6 +30,14 @@ struct CodingAgentView: View {
     @State private var keyStatus = ""
     @State private var contextStatus = ""
     @State private var loadingContext = false
+    @State private var batchPlan: AgentEditBatch.Plan?
+    @State private var batchAllowed: [AgentContext.Snapshot] = []
+    @State private var reviewed: Set<String> = []
+    @State private var batchApproved = false
+    @State private var diagnosticSummary = ""
+    @State private var includeDiagnostics = false
+    @State private var runningDiagnostics = false
+    @State private var confirmDiagnostics = false
     private var eligiblePaths: [String] { Array(availablePaths.lazy.filter { $0 != path && AgentContext.validPath($0) }.prefix(512)) }
     private var contextBytes: Int { referenceFiles.reduce(includeFile ? source.utf8.count : 0) { $0 + $1.text.utf8.count } }
     var body: some View {
@@ -55,7 +64,7 @@ struct CodingAgentView: View {
                         .onChange(of:maxTokens) { _,_ in consent = false }
                     Text("API requests may incur charges or consume provider quota. Keys are session-only unless you explicitly save them in the device Keychain for this endpoint. ChatGPT subscriptions do not supply API credits.").font(.caption).foregroundStyle(.secondary)
                 }.disabled(busy)
-                Section("Read-only reference files") {
+                Section(mode == .batch ? "Authorized edit context" : "Read-only reference files") {
                     Picker("Workspace file",selection:$chosenPath) {
                         Text("Choose a file").tag("")
                         ForEach(eligiblePaths,id:\.self) { Text($0).tag($0) }
@@ -91,24 +100,64 @@ struct CodingAgentView: View {
                     Button("Clear conversation",role:.destructive) { history = []; consent = false }.disabled(history.isEmpty)
                     Text("Up to 6 recent explanation turns, 32 KiB total, in memory only. Turn off to omit all previous conversation from the request.").font(.caption).foregroundStyle(.secondary)
                 }.disabled(busy)
+                Section("Approved local operation") {
+                    Button("Run PocketDev offline diagnostics") { confirmDiagnostics = true }.disabled(busy || runningDiagnostics)
+                    if runningDiagnostics { ProgressView("Running disposable fixture tests…") }
+                    if !diagnosticSummary.isEmpty {
+                        Text(diagnosticSummary).font(.caption.monospaced()).textSelection(.enabled)
+                        Toggle("Attach this summary to next request",isOn:$includeDiagnostics)
+                            .onChange(of:includeDiagnostics) { _,_ in consent = false }
+                        Button("Clear diagnostic summary") { diagnosticSummary = ""; includeDiagnostics = false; consent = false }
+                    }
+                    Text("Runs built-in tests in temporary storage, not your project or model-generated commands. No network or credentials. Sharing is separate and optional.").font(.caption).foregroundStyle(.secondary)
+                }.disabled(busy || runningDiagnostics)
                 Section("Task") {
                     Picker("Mode",selection:$mode) {
                         ForEach(AgentProtocol.Mode.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                    }.onChange(of:mode) { _,value in if value == .edit { includeFile = true }; consent = false; proposed = nil; approve = false }
+                    }.onChange(of:mode) { _,value in if value != .explain { includeFile = true }; consent = false; proposed = nil; approve = false; batchPlan = nil; reviewed = []; batchApproved = false }
                     TextEditor(text:$prompt).frame(minHeight:100)
                         .onChange(of:prompt) { _,_ in consent = false }
-                    Toggle("Include selected file (\(source.utf8.count) bytes)",isOn:$includeFile).disabled(mode == .edit)
+                    Toggle("Include selected file (\(source.utf8.count) bytes)",isOn:$includeFile).disabled(mode != .explain)
                         .onChange(of:includeFile) { _,_ in consent = false }
                     if includeFile { Text(path).font(.caption.monospaced()) }
                     Toggle("Authorize sending this request to provider",isOn:$consent)
-                    Text("Sends your task, selected file if enabled, listed reference snapshots, and previous conversation only if enabled. Review the exact context and remove secrets. No shell execution or background requests.").font(.caption).foregroundStyle(.secondary)
-                    Button("Send request") { run() }.disabled(!consent || loadingContext || prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    Text("Sends your task, selected file if enabled, listed reference snapshots, and previous conversation or diagnostic summary only if enabled. Review the exact context and remove secrets. No shell execution or background requests.").font(.caption).foregroundStyle(.secondary)
+                    Button("Send request") { run() }.disabled(!consent || loadingContext || runningDiagnostics || prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                 }.disabled(busy)
                 if busy {
                     Section { ProgressView("Requesting model…"); Button("Cancel",role:.cancel) { task?.cancel() } }
                 }
                 if !response.isEmpty {
                     Section("Response") { Text(response).textSelection(.enabled) }
+                }
+                if let plan = batchPlan {
+                    Section("Review multi-file proposal") {
+                        Text(plan.explanation).textSelection(.enabled)
+                        ForEach((try? AgentEditBatch.entries(plan,allowed:batchAllowed)) ?? []) { entry in
+                            VStack(alignment:.leading,spacing:8) {
+                                Text(entry.id).font(.headline)
+                                Text(AgentProtocol.preview(before:entry.before.text,after:entry.after.replacement)).font(.caption.monospaced()).textSelection(.enabled)
+                                DisclosureGroup("Original snapshot (recovery)") {
+                                    Text(entry.before.text).font(.caption.monospaced()).textSelection(.enabled)
+                                }
+                                DisclosureGroup("Complete replacement") {
+                                    Text(entry.after.replacement.isEmpty ? "(empty file)" : entry.after.replacement).font(.caption.monospaced()).textSelection(.enabled)
+                                    Button(reviewed.contains(entry.id) ? "Mark unreviewed" : "Mark this file reviewed") {
+                                        if reviewed.contains(entry.id) { reviewed.remove(entry.id) } else { reviewed.insert(entry.id) }
+                                        batchApproved = false
+                                    }
+                                }
+                            }
+                        }
+                        Toggle("Approve writing all reviewed changes to disk",isOn:$batchApproved)
+                        Button("Apply reviewed batch",role:.destructive) {
+                            do {
+                                try applyBatch(plan,batchAllowed)
+                                dismiss()
+                            } catch { response = error.localizedDescription; batchApproved = false }
+                        }.disabled(!batchApproved || !allReviewed(plan) || busy || runningDiagnostics)
+                        Text("Active editor must already be saved. All supplied snapshots are rechecked, each file is written atomically, and ordinary failures trigger best-effort rollback. Not crash-atomic; commit or back up important work first.").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 if let proposed {
                     Section("Review proposed file") {
@@ -126,9 +175,27 @@ struct CodingAgentView: View {
                 }
             }
             .navigationTitle("Coding Agent")
-            .toolbar { Button("Done") { task?.cancel(); dismiss() } }
+            .toolbar { Button("Done") { task?.cancel(); dismiss() }.disabled(runningDiagnostics) }
+            .confirmationDialog("Run disposable offline runtime tests?",isPresented:$confirmDiagnostics,titleVisibility:.visible) {
+                Button("Run offline tests") { runDiagnostics() }
+                Button("Cancel",role:.cancel) {}
+            }
             .onDisappear { task?.cancel(); key = ""; history = []; referenceFiles = [] }
-            .interactiveDismissDisabled(busy)
+            .interactiveDismissDisabled(busy || runningDiagnostics)
+        }
+    }
+    private func allReviewed(_ plan:AgentEditBatch.Plan) -> Bool {
+        guard let entries = try? AgentEditBatch.entries(plan,allowed:batchAllowed), !entries.isEmpty else { return false }
+        return entries.allSatisfy { reviewed.contains($0.id) }
+    }
+    private func runDiagnostics() {
+        runningDiagnostics = true; includeDiagnostics = false; consent = false; diagnosticSummary = ""
+        Task { @MainActor in
+            let results = await DiagnosticSuite.run()
+            // Only test names/status, never raw output or private filesystem paths.
+            let lines = results.map { "\($0.outcome): \($0.name)" }
+            diagnosticSummary = String(lines.joined(separator:"\n").prefix(2048))
+            runningDiagnostics = false
         }
     }
     private enum CredentialAction { case load, save, remove }
@@ -165,17 +232,25 @@ struct CodingAgentView: View {
     private func run() {
         let p = provider, operation = mode
         let question = prompt, references = referenceFiles, previous = includeHistory ? history : []
+        let diagnostic = includeDiagnostics ? diagnosticSummary : nil
+        let active = includeFile ? source : nil
+        batchPlan = nil; batchAllowed = []; reviewed = []; batchApproved = false
         consent = false; busy = true; response = ""; proposed = nil; approve = false; showFull = false
         task = Task { @MainActor in
             defer { busy = false }
             do {
                 let payload = try AgentProtocol.payload(provider:p,endpoint:endpoint,key:key,model:model,mode:operation,
-                    prompt:question,path:path,source:includeFile ? source : nil,maxTokens:maxTokens,contextFiles:references,history:previous)
+                    prompt:question,path:path,source:active,maxTokens:maxTokens,contextFiles:references,history:previous,diagnosticSummary:diagnostic)
                 let data = try await AgentHTTPClient().send(payload)
                 try Task.checkCancellation()
                 let text = try AgentProtocol.text(provider:p,data:data)
                 if operation == .edit { proposed = try AgentProtocol.proposal(text) }
-                else { response = text; history = AgentContext.boundedHistory(history + [.init(question:question,answer:text)]) }
+                else if operation == .batch {
+                    guard let active else { throw AgentProtocol.Failure.proposal }
+                    let snapshots = [AgentContext.Snapshot(path:path,text:active)] + references
+                    batchPlan = try AgentEditBatch.parse(text,allowed:snapshots)
+                    batchAllowed = snapshots
+                } else { response = text; history = AgentContext.boundedHistory(history + [.init(question:question,answer:text)]) }
             } catch is CancellationError { response = "Cancelled." }
             catch let error as AgentProtocol.Failure { response = error.localizedDescription }
             catch let error as AgentHTTPClient.HTTPFailure { response = error.localizedDescription }

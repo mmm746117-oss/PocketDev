@@ -142,14 +142,30 @@ struct WorkspaceView: View {
         .sheet(isPresented:$showAgent) {
             if let loaded {
                 let snapshot = source
-                CodingAgentView(path:relativeName(loaded),source:snapshot,root:root,availablePaths:files.map { relativeName($0) }) { replacement in
+                CodingAgentView(path:relativeName(loaded),source:snapshot,root:root,availablePaths:files.map { relativeName($0) },apply: { replacement in
                     guard self.loaded == loaded, selected == loaded,
                           (try? AgentProtocol.validateEdit(expected:snapshot,current:source,replacement:replacement)) != nil else { return false }
                     source = replacement
                     cursorOffset = 0
                     editorJump = EditorJump(line:1)
                     return true
-                }
+                },applyBatch: { plan,snapshots in
+                    guard self.loaded == loaded, selected == loaded,
+                          Data(source.utf8) == Data(snapshot.utf8),
+                          Data(original.utf8) == Data(snapshot.utf8) else {
+                        throw AgentEditBatch.Failure(message:"Save the active file before opening multi-file mode. No changes applied.")
+                    }
+                    guard let lease = RuntimeGate.shared.acquire() else {
+                        throw AgentEditBatch.Failure(message:"Another runtime is busy. No changes applied.")
+                    }
+                    defer { RuntimeGate.shared.release(lease) }
+                    try AgentEditBatch.apply(root:root,plan:plan,allowed:snapshots)
+                    if let change = plan.changes.first(where:{$0.path == relativeName(loaded)}) {
+                        source = change.replacement; original = change.replacement
+                        cursorOffset = 0; editorJump = EditorJump(line:1)
+                    }
+                    refresh()
+                })
             }
         }
         .sheet(isPresented: $showLiveIntelligence) {

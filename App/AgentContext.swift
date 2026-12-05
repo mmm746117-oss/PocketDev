@@ -52,7 +52,7 @@ enum AgentContext {
         guard files.count <= maxFiles else { throw AgentProtocol.Failure.limit }
         var seen = Set<String>(), size = activeSource?.utf8.count ?? 0
         if activeSource != nil {
-            guard validPath(activePath) else { throw AgentProtocol.Failure.limit }
+            guard validPath(activePath), let activeSource, activeSource.utf8.count <= 65536, !activeSource.contains("\0") else { throw AgentProtocol.Failure.limit }
             seen.insert(activePath.lowercased())
         }
         for file in files {
