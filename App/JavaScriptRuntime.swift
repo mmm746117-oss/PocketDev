@@ -10,6 +10,8 @@ final class JavaScriptRuntime: @unchecked Sendable {
     private var context: JSContext?
     private var transcript = ""
     private var failure = false
+    private let root: URL?
+    init(root: URL? = nil) { self.root = root?.resolvingSymlinksInPath().standardizedFileURL }
 
     func execute(_ source: String, reset: Bool = false) async -> Result {
         guard source.utf8.count <= 2_000_000 else {
@@ -36,6 +38,22 @@ final class JavaScriptRuntime: @unchecked Sendable {
                     }
                     let log: @convention(block) (String) -> Void = { [weak self] value in self?.append(value) }
                     context.setObject(log, forKeyedSubscript: "__pdLog" as NSString)
+                    let read: @convention(block) (String) -> String? = { [weak self] path in
+                        guard let self else { return nil }
+                        return try? self.readWorkspace(path)
+                    }
+                    context.setObject(read, forKeyedSubscript: "__pdRead" as NSString)
+                    context.evaluateScript("""
+                    globalThis.workspace = Object.freeze({
+                        readText(path) {
+                            if (typeof path !== 'string') throw new TypeError('Expected relative path');
+                            const value = __pdRead(path);
+                            if (typeof value !== 'string') throw new Error('Workspace read denied or failed');
+                            return value;
+                        },
+                        readJSON(path) { return JSON.parse(this.readText(path)); }
+                    });
+                    """)
                     context.evaluateScript("globalThis.console = { log: (...args) => __pdLog(args.map(String).join(' ')), error: (...args) => __pdLog(args.map(String).join(' ')) };")
                 }
                 if let value = self.context?.evaluateScript(source), !value.isUndefined, !self.failure {
@@ -46,6 +64,26 @@ final class JavaScriptRuntime: @unchecked Sendable {
         }
     }
 
+    private func readWorkspace(_ path: String) throws -> String {
+        guard let root, path.utf8.count <= 4096 else { throw CocoaError(.fileReadNoPermission) }
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard !parts.isEmpty, parts.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") && !$0.contains("\\") && !$0.contains("\0") }) else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        var file = root
+        for part in parts {
+            file.appendPathComponent(String(part))
+            guard try file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+                throw CocoaError(.fileReadNoPermission)
+            }
+        }
+        guard try WorkspaceFiles.safeFile(root: root, file: file) else { throw CocoaError(.fileReadNoPermission) }
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        let data = try handle.read(upToCount: 1_048_577) ?? Data()
+        guard data.count <= 1_048_576, let value = String(data: data, encoding: .utf8) else { throw CocoaError(.fileReadCorruptFile) }
+        return value
+    }
     private func append(_ value: String) {
         let limit = 65536
         guard transcript.utf8.count < limit else { return }
