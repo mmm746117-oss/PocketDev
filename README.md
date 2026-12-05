@@ -1,1 +1,22 @@
 # PocketDev
+
+Native offline-first iOS coding workspace targeting iPad and iPhone (iOS/iPadOS 17+). Private development project; no public release or license grant implied.
+
+## Features
+- Workspace editor with optional Runestone syntax highlighting, outline, search, local symbol index and completion.
+- Native shell, CPython, Git, JavaScriptCore and bounded WebAssembly (full native build).
+- Optional BYOK coding assistant and approved multi-file proposals.
+- Optional private Linux/WSL remote compilers and language-server bridge.
+- Consolidated diagnostics with JSON export.
+
+## Build
+Use the GitHub Actions unsigned IPA workflow. Full device builds are experimental and require separate signing/launch acceptance; CI is not device certification. See PROJECT_STATUS.md for current evidence. The repo is private.
+
+## Guides
+- [Runtimes](RUNTIME_GUIDE.md)
+- [Coding agent](AGENT_GUIDE.md)
+- [Language server](LSP_BRIDGE.md)
+- [Remote execution](REMOTE_WORKER.md)
+- [Release gates](RELEASE_CHECKLIST.md)
+
+No mandatory paid service. Optional provider APIs may charge usage fees. Remote execution requires a trusted isolated computer; it is not a sandbox.

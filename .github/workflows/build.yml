@@ -135,7 +135,7 @@ jobs:
         run: |
           DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["name"].startswith("iPad")))')
           xcodebuild -skipPackagePluginValidation -project PocketDev.xcodeproj -scheme PocketDev -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO test
-      - run: xcodebuild -skipPackagePluginValidation -project PocketDev.xcodeproj -scheme PocketDev -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+      - run: xcodebuild -skipPackagePluginValidation -project PocketDev.xcodeproj -scheme PocketDev -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} build
       - name: Package Python binary extensions
         if: inputs.native_python || (inputs.native_git || github.event_name == 'push')
         run: python3 Scripts/package_python_extensions.py build/Build/Products/Release-iphoneos/PocketDev.app
@@ -144,7 +144,7 @@ jobs:
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/PocketDev.app Payload/
           python3 - <<'PY'
-          import plistlib
+          import os, plistlib
           from pathlib import Path
           app = Path("Payload/PocketDev.app")
           with (app / "Info.plist").open("rb") as f:
@@ -152,8 +152,16 @@ jobs:
           for key, expected in {"CFBundleIdentifier":"com.pocketdev.workspace","CFBundleDisplayName":"PocketDev","CFBundleExecutable":"PocketDev"}.items():
               print(key, info.get(key))
               assert info.get(key) == expected, (key, info.get(key))
+          assert sorted(info.get("UIDeviceFamily",[])) == [1,2], info.get("UIDeviceFamily")
+          assert str(info.get("CFBundleVersion")) == os.environ["GITHUB_RUN_NUMBER"], info.get("CFBundleVersion")
+          assert info.get("MinimumOSVersion") == "17.0", info.get("MinimumOSVersion")
+          assert info.get("NSLocalNetworkUsageDescription")
+          info["PocketDevRevision"] = os.environ["GITHUB_SHA"]
+          with (app / "Info.plist").open("wb") as f:
+              plistlib.dump(info, f, fmt=plistlib.FMT_BINARY)
           assert (app / "PocketDev").is_file()
           assert list(Path("Payload").iterdir()) == [app]
+          print("Universal device family:", info["UIDeviceFamily"], "build:",info["CFBundleVersion"], "commit:",info["PocketDevRevision"])
           PY
           VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Payload/PocketDev.app/Info.plist)
           FLAVOR=base

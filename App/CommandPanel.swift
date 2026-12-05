@@ -32,6 +32,7 @@ struct CommandPanel: View {
     @State private var historyIndex = 0
     @State private var draft = ""
     @FocusState private var commandFocused: Bool
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var terminalRenderer = true
     @State private var transcript = "Local utilities — type help. Select a runtime from the menu."
     let root: URL
@@ -51,7 +52,8 @@ struct CommandPanel: View {
     }
     var body: some View {
         VStack(alignment: .leading) {
-            HStack(spacing: 12) {
+            ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: horizontalSizeClass == .compact ? 8 : 12) {
                 Menu {
                     Button("Local utilities") {
                         useJavaScript = false
@@ -119,12 +121,20 @@ struct CommandPanel: View {
                     #endif
                 } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("Terminal options") }
             }.font(.caption)
+            }
             if terminalRenderer { TerminalOutput(transcript: transcript, onInput: terminalInput) }
             else { ScrollView { Text(transcript).font(.system(.footnote, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) } }
             HStack {
                 TextField(canSendInput ? "Enter response" : "Command", text: $input).font(.system(.body, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never).focused($commandFocused).onSubmit(execute)
-                Button { recall(-1) } label: { Image(systemName: "chevron.up") }.disabled(running || historyIndex == 0)
-                Button { recall(1) } label: { Image(systemName: "chevron.down") }.disabled(running || historyIndex >= history.count)
+                if horizontalSizeClass == .compact {
+                    Menu {
+                        Button("Previous command",systemImage:"chevron.up") { recall(-1) }.disabled(running || historyIndex == 0)
+                        Button("Next command",systemImage:"chevron.down") { recall(1) }.disabled(running || historyIndex >= history.count)
+                    } label: { Image(systemName:"clock.arrow.circlepath").accessibilityLabel("Command history") }
+                } else {
+                    Button { recall(-1) } label: { Image(systemName: "chevron.up") }.disabled(running || historyIndex == 0)
+                    Button { recall(1) } label: { Image(systemName: "chevron.down") }.disabled(running || historyIndex >= history.count)
+                }
                 Button(running ? (canSendInput ? "Send" : "Running") : "Run", action: execute).disabled(running && !canSendInput)
                 #if NATIVE_PYTHON
                 if running && usePython {

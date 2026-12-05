@@ -21,6 +21,8 @@ struct WorkspaceView: View {
     @State private var showLiveIntelligence = false
     @State private var showAgent = false
     @State private var showRemote = false
+    @State private var compactColumn = NavigationSplitViewColumn.sidebar
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var cursorOffset = 0
     @State private var indexRevision = UUID()
     @State private var fileRevision = UUID()
@@ -42,21 +44,31 @@ struct WorkspaceView: View {
     @Environment(\.scenePhase) private var scenePhase
     private var root: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Workspace", isDirectory: true).resolvingSymlinksInPath().standardizedFileURL }
     var body: some View {
-        NavigationSplitView {
-            List(selection: Binding(get: { selected }, set: { next in if save() { selected = next } })) {
+        NavigationSplitView(preferredCompactColumn: $compactColumn) {
+            List(selection: Binding(get: { selected }, set: { next in if save() { selected = next; if next != nil { compactColumn = .detail } } })) {
                 ForEach(files, id: \.self) { file in
                     Label(relativeName(file), systemImage: "doc.text").tag(file)
                 }
             }
             .navigationTitle("PocketDev")
             .toolbar {
-                Button { showCreate = true } label: { Image(systemName: "plus") }
-                Button("Commands") { showCommands.toggle() }
-                Button { if save() { showSearch = true } } label: { Label("Search", systemImage: "magnifyingglass") }
-                Button { if save() { showDiagnostics = true } } label: { Label("Diagnostics", systemImage: "stethoscope") }
-                #if NATIVE_GIT
-                Button { if save() { showGit = true } } label: { Label("Source Control", systemImage: "arrow.triangle.branch") }
-                #endif
+                Button { showCreate = true } label: { Image(systemName: "plus").accessibilityLabel("New file") }
+                Button { if save() { showSearch = true } } label: { Image(systemName: "magnifyingglass").accessibilityLabel("Search workspace") }
+                if horizontalSizeClass == .compact {
+                    Menu {
+                        Button("Commands",systemImage:"terminal") { showCommands.toggle() }
+                        Button("Diagnostics",systemImage:"stethoscope") { if save() { showDiagnostics = true } }
+                        #if NATIVE_GIT
+                        Button("Source Control",systemImage:"arrow.triangle.branch") { if save() { showGit = true } }
+                        #endif
+                    } label: { Image(systemName:"ellipsis.circle").accessibilityLabel("Workspace actions") }
+                } else {
+                    Button("Commands") { showCommands.toggle() }
+                    Button { if save() { showDiagnostics = true } } label: { Label("Diagnostics", systemImage: "stethoscope") }
+                    #if NATIVE_GIT
+                    Button { if save() { showGit = true } } label: { Label("Source Control", systemImage: "arrow.triangle.branch") }
+                    #endif
+                }
             }
             .safeAreaInset(edge: .bottom) {
                 HStack {
@@ -69,9 +81,10 @@ struct WorkspaceView: View {
             if let selected {
                 VStack(spacing: 0) {
                     HStack {
-                        Text(selected.lastPathComponent + (source != original ? " •" : "")).font(.headline)
+                        Text(selected.lastPathComponent + (source != original ? " •" : "")).font(.headline).lineLimit(1).truncationMode(.middle)
                         Spacer()
                         Menu("Editor") {
+                            Button(showCommands ? "Hide commands" : "Show commands") { showCommands.toggle() }
                             Toggle("Runestone", isOn: $advancedEditor)
                             Toggle("Continue indentation", isOn: $smartIndent)
                             Toggle("Pair brackets", isOn: $pairBrackets)
@@ -82,11 +95,17 @@ struct WorkspaceView: View {
                             Button("Coding Agent…") { showAgent = true }.disabled(loaded != selected || preview || selected.pathExtension.lowercased() == "wasm")
                             Button("Workspace symbols") { if save() { showSymbols = true } }
                         }
-                        Button("Save") { _ = save() }.disabled(loaded != selected)
+                        Button { _ = save() } label: {
+                            if horizontalSizeClass == .compact { Image(systemName:"square.and.arrow.down").accessibilityLabel("Save file") }
+                            else { Text("Save") }
+                        }.disabled(loaded != selected)
                         if ["html", "htm"].contains(selected.pathExtension.lowercased()) {
-                            Button(preview ? "Editor" : "Preview") { if save() { preview.toggle() } }.disabled(loaded != selected)
+                            Button { if save() { preview.toggle() } } label: {
+                                if horizontalSizeClass == .compact { Image(systemName:preview ? "chevron.left.forwardslash.chevron.right" : "eye").accessibilityLabel(preview ? "Editor" : "Preview") }
+                                else { Text(preview ? "Editor" : "Preview") }
+                            }.disabled(loaded != selected)
                         }
-                    }.padding()
+                    }.padding(horizontalSizeClass == .compact ? 8 : 16)
                     #if NATIVE_WASM
                     if selected.pathExtension.lowercased() == "wasm" {
                         VStack(spacing:16) {
@@ -115,7 +134,7 @@ struct WorkspaceView: View {
                 VStack(spacing: 0) {
                     HStack { Text("Commands").font(.caption); Spacer(); Button("Small") { commandHeight = 200 }; Button("Large") { commandHeight = 380 }; Button("Close") { showCommands = false } }.padding(8)
                     CommandPanel(root: root, selectedScript: loaded == selected ? selected : nil, beforeRun: { save() }, afterRun: { refresh() })
-                }.frame(height: commandHeight).background(.regularMaterial)
+                }.frame(height: horizontalSizeClass == .compact ? min(commandHeight, 220) : commandHeight).background(.regularMaterial)
             }
         }
         .alert("New file", isPresented: $showCreate) {
@@ -249,6 +268,7 @@ struct WorkspaceView: View {
             original = ""
             preview = false
             if let new {
+                compactColumn = .detail
                 do {
                     let values = try new.resourceValues(forKeys: [.isSymbolicLinkKey, .fileSizeKey])
                     guard try WorkspaceFiles.safeFile(root: root, file: new), values.isSymbolicLink != true, (values.fileSize ?? Int.max) <= 2_000_000 else { throw CocoaError(.fileReadUnsupportedScheme) }
@@ -264,7 +284,7 @@ struct WorkspaceView: View {
                     pendingSearchJump = nil
                 }
                 catch { source = ""; selectedReadError(error) }
-            } else { source = "" }
+            } else { source = ""; compactColumn = .sidebar }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { refresh() } else { _ = save(); fileRevision = UUID(); indexRevision = UUID() }
@@ -297,6 +317,7 @@ struct WorkspaceView: View {
     }
     @discardableResult private func save() -> Bool {
         guard let loaded, source != original else { return true }
+        guard loaded.pathExtension.lowercased() != "wasm" else { error = "Binary files cannot be saved as text."; return false }
         do {
             guard try WorkspaceFiles.safeFile(root: root, file: loaded) else {
                 error = "Workspace path validation failed: " + relativeName(loaded)

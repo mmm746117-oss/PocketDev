@@ -11,6 +11,9 @@ struct DiagnosticResult: Codable, Identifiable {
 
 struct DiagnosticReport: Codable {
     let version: String
+    let build: String
+    let revision: String
+    let osVersion: String
     let date: Date
     let results: [DiagnosticResult]
 }
@@ -398,6 +401,7 @@ struct DiagnosticsView: View {
                         .font(.caption)
                 }
                 Section("Results") {
+                    LabeledContent("Build", value: Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "unknown")
                     if !results.isEmpty {
                         Text("\(results.filter { $0.outcome == "PASS" }.count)/\(results.count) passed · \(results.filter { $0.outcome == "FAIL" }.count) failed · \(results.filter { $0.outcome == "SKIP" }.count) skipped").font(.headline)
                     }
@@ -414,7 +418,7 @@ struct DiagnosticsView: View {
                         let encoder = JSONEncoder()
                         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                         encoder.dateEncodingStrategy = .iso8601
-                        document = DiagnosticDocument(data: try encoder.encode(DiagnosticReport(version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown", date: Date(), results: results)))
+                        document = DiagnosticDocument(data: try encoder.encode(DiagnosticReport(version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown", build: Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "unknown", revision: Bundle.main.object(forInfoDictionaryKey:"PocketDevRevision") as? String ?? "unknown", osVersion: ProcessInfo.processInfo.operatingSystemVersionString, date: Date(), results: results)))
                         exporting = true
                     } catch { self.error = error.localizedDescription }
                 }.disabled(busy || results.isEmpty)
