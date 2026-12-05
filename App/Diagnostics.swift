@@ -257,6 +257,15 @@ enum DiagnosticSuite {
             try require(result?.binding?.type == "int" && result?.references.map(\.line) == [1,4], "Static reference resolution failed")
             return "Scoped annotation/literal completion, declaration and masked candidate references; no code executed."
         })
+        results.append(await check("LSP wire protocol and UTF-16 positions") {
+            let frame = try LanguageServerProtocol.encode(["jsonrpc":"2.0","id":1,"result":"🐈"])
+            var decoder = LanguageServerProtocol.Decoder()
+            let head = try decoder.push(Data(frame.prefix(7)))
+            let tail = try decoder.push(Data(frame.dropFirst(7)))
+            let position = try LanguageServerProtocol.Position.fromOffset(5,source:"a🐈\r\nb")
+            try require(head.isEmpty && tail.count == 1 && tail.first?["result"] as? String == "🐈" && position.line == 1 && position.character == 0, "Framing or UTF-16 conversion failed")
+            return "Fragmented LSP JSON-RPC frame and CRLF/UTF-16 coordinates verified; no language server connected."
+        })
         return results
     }
 }
