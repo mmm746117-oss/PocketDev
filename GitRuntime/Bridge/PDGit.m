@@ -353,3 +353,55 @@ NSString *PDGitRemoteProbe(NSString *url, int *status) {
     git_libgit2_shutdown();
     return result;
 }
+
+static BOOL PDHTTPSURL(NSString *url) {
+    NSURLComponents *parts = [NSURLComponents componentsWithString:url];
+    return [parts.scheme.lowercaseString isEqualToString:@"https"] && parts.host.length &&
+        !parts.user && !parts.password && !parts.query && !parts.fragment;
+}
+NSString *PDGitClone(NSURL *root, NSString *url, NSString *folder, int *status) {
+    *status = -1;
+    if (!PDHTTPSURL(url)) return @"Plain HTTPS URL required.";
+    NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"];
+    if (!folder.length || folder.length > 100 || [folder rangeOfCharacterFromSet:allowed.invertedSet].location != NSNotFound)
+        return @"Use a new folder name containing letters, numbers, hyphens or underscores.";
+    NSURL *destination = [root URLByAppendingPathComponent:folder isDirectory:YES];
+    NSError *error = nil;
+    if (![[NSFileManager defaultManager] createDirectoryAtURL:destination withIntermediateDirectories:NO attributes:nil error:&error])
+        return @"Clone destination must be a new folder.";
+    int rc = git_libgit2_init();
+    if (rc < 0) return PDGitError(rc, status);
+    git_repository *repo = NULL;
+    git_clone_options options = GIT_CLONE_OPTIONS_INIT;
+    options.fetch_opts.follow_redirects = GIT_REMOTE_REDIRECT_NONE;
+    rc = git_clone(&repo, url.UTF8String, destination.path.fileSystemRepresentation, &options);
+    NSString *result = rc < 0 ? PDGitError(rc, status) : [NSString stringWithFormat:@"Cloned into %@.", folder];
+    *status = rc;
+    git_repository_free(repo); git_libgit2_shutdown();
+    // Preserve partial files on failure rather than recursively deleting a potentially changed path.
+    return result;
+}
+NSString *PDGitFetch(NSURL *root, int *status) {
+    int rc = git_libgit2_init();
+    if (rc < 0) return PDGitError(rc, status);
+    git_repository *repo = NULL;
+    git_remote *remote = NULL;
+    NSString *result = nil;
+    rc = PDGitOpen(&repo, root);
+    if (!rc) rc = git_remote_lookup(&remote, repo, "origin");
+    if (!rc) {
+        const char *url = git_remote_url(remote);
+        if (!url || !PDHTTPSURL([NSString stringWithUTF8String:url])) {
+            result = @"Origin must use plain HTTPS."; rc = -1;
+        }
+    }
+    if (!rc) {
+        git_fetch_options options = GIT_FETCH_OPTIONS_INIT;
+        options.follow_redirects = GIT_REMOTE_REDIRECT_NONE;
+        rc = git_remote_fetch(remote, NULL, &options, NULL);
+    }
+    if (!result) result = rc < 0 ? PDGitError(rc, status) : @"Fetched origin. Working files unchanged.";
+    *status = rc;
+    git_remote_free(remote); git_repository_free(repo); git_libgit2_shutdown();
+    return result;
+}
