@@ -28,7 +28,9 @@ struct CodeEditor: UIViewRepresentable {
         }
     }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
-    func makeUIView(context: Context) -> Runestone.TextView {
+    func makeUIView(context: Context) -> UIView {
+        let container = UIStackView()
+        container.axis = .vertical
         let view = Runestone.TextView()
         if let grammar {
             view.setState(TextViewState(text: text, theme: DefaultTheme(), language: grammar))
@@ -41,10 +43,17 @@ struct CodeEditor: UIViewRepresentable {
         view.smartQuotesType = .no
         view.smartDashesType = .no
         view.editorDelegate = context.coordinator
-        view.inputAccessoryView = context.coordinator.accessory
-        return view
+        let bar = context.coordinator.accessory
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        bar.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        bar.isHidden = true
+        container.addArrangedSubview(view)
+        container.addArrangedSubview(bar)
+        context.coordinator.activeView = view
+        return container
     }
-    func updateUIView(_ view: Runestone.TextView, context: Context) {
+    func updateUIView(_ container: UIView, context: Context) {
+        guard let view = context.coordinator.activeView else { return }
         context.coordinator.parent = self
         if view.text != text { view.text = text }
     }
@@ -68,10 +77,10 @@ struct CodeEditor: UIViewRepresentable {
         }
         func textViewDidChangeSelection(_ textView: Runestone.TextView) { schedule(textView) }
         func textViewDidBeginEditing(_ textView: Runestone.TextView) { schedule(textView) }
-        func textViewDidEndEditing(_ textView: Runestone.TextView) { task?.cancel(); candidates = []; accessory.items = []; activeView = nil }
+        func textViewDidEndEditing(_ textView: Runestone.TextView) { task?.cancel(); candidates = []; accessory.items = []; accessory.isHidden = true }
         private func schedule(_ view: Runestone.TextView) {
             task?.cancel()
-            candidates = []; accessory.items = []
+            candidates = []; accessory.items = []; accessory.isHidden = true
             activeView = view
             guard view.isFirstResponder, view.markedTextRange == nil, view.selectedRange.length == 0, parent.language != .plain else { return }
             let source = view.text
@@ -87,6 +96,7 @@ struct CodeEditor: UIViewRepresentable {
                 guard !Task.isCancelled, let self, let view, view.isFirstResponder, view.text == source, view.selectedRange == NSRange(location: end, length: 0), view.markedTextRange == nil else { return }
                 self.snapshot = source; self.cursor = end; self.prefix = token
                 self.candidates = Array(matches.prefix(4))
+                self.accessory.isHidden = self.candidates.isEmpty
                 self.accessory.items = self.candidates.enumerated().map { index, candidate in
                     let item = UIBarButtonItem(title: candidate, style: .plain, target: self, action: #selector(self.accept(_:)))
                     item.tag = index
@@ -97,7 +107,7 @@ struct CodeEditor: UIViewRepresentable {
         @objc private func accept(_ item: UIBarButtonItem) {
             guard let view = activeView, candidates.indices.contains(item.tag), view.text == snapshot, view.selectedRange == NSRange(location: cursor, length: 0), view.markedTextRange == nil else { return }
             let suffix = String(candidates[item.tag].dropFirst(prefix.count))
-            candidates = []; accessory.items = []
+            candidates = []; accessory.items = []; accessory.isHidden = true
             view.insertText(suffix)
         }
     }
