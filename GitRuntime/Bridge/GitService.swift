@@ -2,7 +2,7 @@ import Foundation
 
 final class GitService: @unchecked Sendable {
     enum Operation: Sendable {
-        case remoteProbe(String)
+        case remoteProbe(String), clone(String, String), fetch
         case diff(Bool), branches, createBranch(String), switchBranch(String), stageAll, unstageAll
         case initialize, status, stage(String), commit(name: String, email: String, message: String)
     }
@@ -23,6 +23,8 @@ final class GitService: @unchecked Sendable {
                 var status: Int32 = 0
                 let output: String
                 switch operation {
+                case .clone(let url, let folder): output = PDGitClone(root, url, folder, &status)
+                case .fetch: output = PDGitFetch(root, &status)
                 case .remoteProbe(let url): output = PDGitRemoteProbe(url, &status)
                 case .diff(let staged): output = PDGitDiff(root, staged, &status)
                 case .branches: output = PDGitBranches(root, &status)
