@@ -399,7 +399,7 @@ NSString *PDGitClone(NSURL *root, NSString *url, NSString *folder, NSString *use
     // Preserve partial files on failure rather than recursively deleting a potentially changed path.
     return result;
 }
-NSString *PDGitFetch(NSURL *root, NSString *username, NSString *token, int *status) {
+NSString *PDGitFetch(NSURL *root, NSString *username, NSString *token, NSString *expectedURL, int *status) {
     int rc = PDGitNetworkInit();
     if (rc < 0) return PDGitError(rc, status);
     git_repository *repo = NULL;
@@ -411,6 +411,8 @@ NSString *PDGitFetch(NSURL *root, NSString *username, NSString *token, int *stat
         const char *url = git_remote_url(remote);
         if (!url || !PDHTTPSURL([NSString stringWithUTF8String:url])) {
             result = @"Origin must use plain HTTPS."; rc = -1;
+        } else if (token.length && ![expectedURL isEqualToString:[NSString stringWithUTF8String:url]]) {
+            result = @"Credential destination mismatch. Enter the exact origin URL."; rc = -1;
         }
     }
     if (!rc) {
@@ -427,8 +429,8 @@ NSString *PDGitFetch(NSURL *root, NSString *username, NSString *token, int *stat
     return result;
 }
 
-NSString *PDGitPull(NSURL *root, NSString *username, NSString *token, int *status) {
-    NSString *fetch = PDGitFetch(root, username, token, status);
+NSString *PDGitPull(NSURL *root, NSString *username, NSString *token, NSString *expectedURL, int *status) {
+    NSString *fetch = PDGitFetch(root, username, token, expectedURL, status);
     if (*status) return fetch;
     int rc = PDGitNetworkInit();
     if (rc < 0) return PDGitError(rc, status);
@@ -448,7 +450,7 @@ NSString *PDGitPull(NSURL *root, NSString *username, NSString *token, int *statu
     }
     if (!rc && git_status_list_entrycount(list)) { rc = -1; result = @"Commit or remove working changes before pull."; }
     if (!rc) rc = git_branch_upstream(&upstream, head);
-    if (!rc && strncmp(git_reference_name(upstream), "refs/remotes/origin/", 20) != 0) { rc = -1; result = @"Only origin tracking branches are supported."; }
+    if (!rc && strncmp(git_reference_name(upstream), "refs/remotes/origin/", strlen("refs/remotes/origin/")) != 0) { rc = -1; result = @"Only origin tracking branches are supported."; }
     if (!rc) {
         const git_oid *local = git_reference_target(head), *remote = git_reference_target(upstream);
         if (!local || !remote) { rc = -1; result = @"Missing branch target."; }
@@ -486,7 +488,7 @@ static int PDPushStatus(const char *ref, const char *status, void *payload) {
     if (status) ((PDPushContext *)payload)->rejected = YES;
     return 0;
 }
-NSString *PDGitPush(NSURL *root, NSString *username, NSString *token, int *status) {
+NSString *PDGitPush(NSURL *root, NSString *username, NSString *token, NSString *expectedURL, int *status) {
     int rc = PDGitNetworkInit();
     if (rc < 0) return PDGitError(rc, status);
     git_repository *repo = NULL;
@@ -500,6 +502,7 @@ NSString *PDGitPush(NSURL *root, NSString *username, NSString *token, int *statu
     if (!rc) {
         const char *url = git_remote_pushurl(remote) ?: git_remote_url(remote);
         if (!url || !PDHTTPSURL([NSString stringWithUTF8String:url])) { rc = -1; result = @"Origin must use plain HTTPS."; }
+        else if (!expectedURL.length || ![expectedURL isEqualToString:[NSString stringWithUTF8String:url]]) { rc = -1; result = @"Enter the exact push destination URL before pushing."; }
         else {
             PDPushContext context = {{username.UTF8String, token.UTF8String, url, NO}, NO};
             git_push_options options = GIT_PUSH_OPTIONS_INIT;
