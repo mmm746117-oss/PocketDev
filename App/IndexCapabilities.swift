@@ -7,6 +7,8 @@ enum IndexCapabilities {
         let fts5: Bool
         let trigram: Bool
     }
+    // SQLite capabilities are immutable for the lifetime of the process.
+    static let cached = probe()
     static func probe() -> Report {
         let version = String(cString: sqlite3_libversion())
         var db: OpaquePointer?

@@ -45,6 +45,43 @@ final class WorkspaceIndexTests: XCTestCase {
         }
     }
 
+    func testPreparedStatementBenchmarkAndRowIDUpdates() throws {
+        try fixture { root, db in
+            let alternate = db.deletingLastPathComponent().appendingPathComponent("uncached.sqlite")
+            for i in 0..<48 {
+                let url = try WorkspaceFiles.create(root:root,path:"file\(i).py")
+                let source = (0..<64).map { "def symbol_\(i)_\($0)(): pass" }.joined(separator:"\n")
+                try Data(source.utf8).write(to:url)
+            }
+            // Warm capability probe, then compare same fixture and schema in fresh DBs.
+            _ = IndexCapabilities.cached
+            let startA = Date()
+            let uncached = try WorkspaceIndex.refresh(root:root,database:alternate,reuseStatements:false)
+            let oldMS = Date().timeIntervalSince(startA)*1000
+            let startB = Date()
+            let cached = try WorkspaceIndex.refresh(root:root,database:db)
+            let newMS = Date().timeIntervalSince(startB)*1000
+            print("INDEX_BENCHMARK files=48 symbols=3072 uncached_ms=\(oldMS) cached_ms=\(newMS) uncached_prepares=\(uncached.preparedStatements) cached_prepares=\(cached.preparedStatements)")
+            XCTAssertEqual(cached.parsed,48)
+            XCTAssertEqual(uncached.parsed,cached.parsed)
+            XCTAssertLessThan(cached.preparedStatements,uncached.preparedStatements/10)
+            let query = "symbol_12_"
+            let a = try WorkspaceIndex.declarations(database:alternate,query:query).map(\.id)
+            let b = try WorkspaceIndex.declarations(database:db,query:query).map(\.id)
+            XCTAssertEqual(a,b)
+            XCTAssertEqual(b.count,64)
+            let changed = root.appendingPathComponent("file12.py")
+            try Data("def unique_replacement(): pass".utf8).write(to:changed,options:.atomic)
+            try FileManager.default.removeItem(at:root.appendingPathComponent("file13.py"))
+            let refreshed = try WorkspaceIndex.refresh(root:root,database:db)
+            XCTAssertEqual(refreshed.parsed,1)
+            XCTAssertEqual(refreshed.removed,1)
+            XCTAssertTrue(try WorkspaceIndex.declarations(database:db,query:query).isEmpty)
+            XCTAssertTrue(try WorkspaceIndex.declarations(database:db,query:"symbol_13_").isEmpty)
+            XCTAssertEqual(try WorkspaceIndex.declarations(database:db,query:"replacement").map(\.name),["unique_replacement"])
+            XCTAssertEqual(try WorkspaceIndex.declarations(database:db,query:"symbol_14_").count,64)
+        }
+    }
     func testLimitsPersistAcrossUnchangedRefresh() throws {
         try fixture { root, db in
             let a = try WorkspaceFiles.create(root: root, path: "many.py")

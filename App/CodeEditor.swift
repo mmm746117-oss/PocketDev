@@ -147,9 +147,12 @@ struct CodeEditor: UIViewRepresentable {
             task = Task { @MainActor [weak self, weak view] in
                 try? await Task.sleep(nanoseconds: 150_000_000)
                 guard !Task.isCancelled else { return }
-                let (local, intelligent) = await Task.detached(priority: .userInitiated) {
+                let analysis = Task.detached(priority: .userInitiated) {
                     (CodeIntelligence.symbols(in: source, language: language), LocalIntelligence.completion(source: source, cursor: end, prefix: token, language: language))
-                }.value
+                }
+                let (local, intelligent) = await withTaskCancellationHandler {
+                    await analysis.value
+                } onCancel: { analysis.cancel() }
                 guard !Task.isCancelled, let owner = self else { return }
                 let external: [String]
                 if intelligent.override == nil, let database = owner.parent.indexDatabase {
@@ -286,9 +289,12 @@ struct BasicCodeEditor: UIViewRepresentable {
             completionTask = Task { @MainActor [weak self, weak view] in
                 try? await Task.sleep(nanoseconds: 150_000_000)
                 guard !Task.isCancelled else { return }
-                let (local, intelligent) = await Task.detached(priority: .userInitiated) {
+                let analysis = Task.detached(priority: .userInitiated) {
                     (CodeIntelligence.symbols(in: source, language: language), LocalIntelligence.completion(source: source, cursor: end, prefix: token, language: language))
-                }.value
+                }
+                let (local, intelligent) = await withTaskCancellationHandler {
+                    await analysis.value
+                } onCancel: { analysis.cancel() }
                 guard !Task.isCancelled, let owner = self else { return }
                 let external: [String]
                 if intelligent.override == nil, let database = owner.parent.indexDatabase {

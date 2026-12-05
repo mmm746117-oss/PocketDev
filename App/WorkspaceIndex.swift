@@ -18,15 +18,21 @@ enum WorkspaceIndex {
         let limited: Bool
         let fts5: Bool
         let trigram: Bool
+        let preparedStatements: Int
     }
     static func cacheURL() -> URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("PocketDevIndex-v2", isDirectory: true)
+            .appendingPathComponent("PocketDevIndex-v3", isDirectory: true)
             .appendingPathComponent("symbols.sqlite")
     }
     private final class Database {
         let db: OpaquePointer
-        init(_ url: URL, create: Bool) throws {
+        private var statements: [String: OpaquePointer] = [:]
+        private let reuseStatements: Bool
+        private(set) var preparedStatements = 0
+        var lastRowID: Int64 { sqlite3_last_insert_rowid(db) }
+        init(_ url: URL, create: Bool, reuseStatements: Bool = true) throws {
+            self.reuseStatements = reuseStatements
             var handle: OpaquePointer?
             if create {
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -39,16 +45,37 @@ enum WorkspaceIndex {
             db = handle
             sqlite3_busy_timeout(db, 250)
         }
-        deinit { sqlite3_close(db) }
+        deinit {
+            for statement in statements.values { sqlite3_finalize(statement) }
+            sqlite3_close(db)
+        }
         private func error() -> NSError {
             NSError(domain: "PocketDev.Index", code: Int(sqlite3_errcode(db)),
                     userInfo: [NSLocalizedDescriptionKey: String(cString: sqlite3_errmsg(db))])
         }
         @discardableResult
         func query(_ sql: String, _ args: [String] = []) throws -> [[String]] {
-            var statement: OpaquePointer?
-            defer { sqlite3_finalize(statement) }
-            guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { throw error() }
+            // Cache only repetitive data mutations, not DDL or transaction statements.
+            let cacheable = reuseStatements && (sql.hasPrefix("INSERT INTO ") || sql.hasPrefix("DELETE FROM ") && !args.isEmpty)
+            let statement: OpaquePointer
+            let cached: Bool
+            if cacheable, let existing = statements[sql] {
+                statement = existing; cached = true
+            } else {
+                var handle: OpaquePointer?
+                guard sqlite3_prepare_v2(db, sql, -1, &handle, nil) == SQLITE_OK, let handle else {
+                    if let handle { sqlite3_finalize(handle) }
+                    throw error()
+                }
+                preparedStatements += 1
+                statement = handle
+                cached = cacheable && statements.count < 32
+                if cached { statements[sql] = statement }
+            }
+            defer {
+                if cached { sqlite3_reset(statement); sqlite3_clear_bindings(statement) }
+                else { sqlite3_finalize(statement) }
+            }
             for (i, arg) in args.enumerated() {
                 let status = arg.withCString {
                     sqlite3_bind_text(statement, Int32(i + 1), $0, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
@@ -67,9 +94,9 @@ enum WorkspaceIndex {
         }
     }
 
-    static func refresh(root: URL, database: URL) throws -> Stats {
+    static func refresh(root: URL, database: URL, reuseStatements: Bool = true) throws -> Stats {
         let root = root.resolvingSymlinksInPath().standardizedFileURL
-        let db = try Database(database, create: true)
+        let db = try Database(database, create: true, reuseStatements: reuseStatements)
         try db.query("PRAGMA page_size=4096")
         try db.query("PRAGMA max_page_count=16384")
         try db.query("CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, stamp TEXT NOT NULL, truncated INTEGER NOT NULL)")
@@ -77,14 +104,15 @@ enum WorkspaceIndex {
         try db.query("CREATE INDEX IF NOT EXISTS symbol_prefix ON symbols(language,name,path)")
         try db.query("CREATE INDEX IF NOT EXISTS symbol_file ON symbols(path)")
         try db.query("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-        let capabilities = IndexCapabilities.probe()
+        let capabilities = IndexCapabilities.cached
         let mode = capabilities.trigram ? "trigram" : capabilities.fts5 ? "unicode61" : "none"
         try db.query("BEGIN IMMEDIATE")
         var committed = false
         defer { if !committed { _ = try? db.query("ROLLBACK") } }
         let previousRoot = try db.query("SELECT value FROM meta WHERE key='root'").first?.first
         let previousMode = try db.query("SELECT value FROM meta WHERE key='mode'").first?.first
-        if previousRoot != root.path || previousMode != mode {
+        let previousLayout = try db.query("SELECT value FROM meta WHERE key='layout'").first?.first
+        if previousRoot != root.path || previousMode != mode || previousLayout != "rowid-v3" {
             try db.query("DELETE FROM files")
             try db.query("DELETE FROM symbols")
             try db.query("DROP TABLE IF EXISTS symbol_fts")
@@ -93,12 +121,16 @@ enum WorkspaceIndex {
             // Only known constant tokenizer names are interpolated.
             try db.query("CREATE VIRTUAL TABLE IF NOT EXISTS symbol_fts USING fts5(name, path UNINDEXED, line UNINDEXED, language UNINDEXED, tokenize='\(mode)')")
         }
-        try db.query("INSERT OR REPLACE INTO meta VALUES ('root',?)", [root.path])
-        try db.query("INSERT OR REPLACE INTO meta VALUES ('mode',?)", [mode])
+        if previousRoot != root.path { try db.query("INSERT OR REPLACE INTO meta VALUES ('root',?)", [root.path]) }
+        if previousMode != mode { try db.query("INSERT OR REPLACE INTO meta VALUES ('mode',?)", [mode]) }
+        if previousLayout != "rowid-v3" { try db.query("INSERT OR REPLACE INTO meta VALUES ('layout','rowid-v3')") }
         let old = Dictionary(uniqueKeysWithValues: try db.query("SELECT path,stamp,truncated FROM files").map { ($0[0], ($0[1], $0[2] == "1")) })
         func remove(_ path: String) throws {
+            // FTS rowids correspond exactly to the indexed symbols rowids.
+            if mode != "none" {
+                try db.query("DELETE FROM symbol_fts WHERE rowid IN (SELECT rowid FROM symbols WHERE path=?)", [path])
+            }
             try db.query("DELETE FROM symbols WHERE path=?", [path])
-            if mode != "none" { try db.query("DELETE FROM symbol_fts WHERE path=?", [path]) }
             try db.query("DELETE FROM files WHERE path=?", [path])
         }
         let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]
@@ -149,7 +181,8 @@ enum WorkspaceIndex {
                 let fields = [relative, symbol.name, String(symbol.line), language.rawValue]
                 try db.query("INSERT INTO symbols(path,name,line,language) VALUES (?,?,?,?)", fields)
                 if mode != "none" {
-                    try db.query("INSERT INTO symbol_fts(path,name,line,language) VALUES (?,?,?,?)", fields)
+                    let rowID = String(db.lastRowID)
+                    try db.query("INSERT INTO symbol_fts(rowid,path,name,line,language) VALUES (?,?,?,?,?)", [rowID] + fields)
                 }
             }
             try db.query("INSERT INTO files VALUES (?,?,?)", [relative, stamp, truncated ? "1" : "0"])
@@ -160,7 +193,7 @@ enum WorkspaceIndex {
         try Task.checkCancellation()
         try db.query("COMMIT")
         committed = true
-        return Stats(files: seen.count, parsed: parsed, reused: reused, removed: removed.count, limited: limited, fts5: capabilities.fts5, trigram: capabilities.trigram)
+        return Stats(files: seen.count, parsed: parsed, reused: reused, removed: removed.count, limited: limited, fts5: capabilities.fts5, trigram: capabilities.trigram, preparedStatements: db.preparedStatements)
     }
 
     static func completions(database: URL, prefix: String, language: CodeIntelligence.Language, excluding path: String) throws -> [String] {
