@@ -21,12 +21,13 @@ struct CommandPanel: View {
     static let python = PythonWorker()
     #endif
     @State private var input = ""
-    @State private var history: [String] = []
+    @State private var histories: [String: [String]] = [:]
+    private var history: [String] { histories[runtimeTitle, default: []] }
     @State private var historyIndex = 0
     @State private var draft = ""
     @FocusState private var commandFocused: Bool
     @State private var terminalRenderer = true
-    @State private var transcript = "Local utilities — type help. Full shell not installed."
+    @State private var transcript = "Local utilities — type help. Select a runtime from the menu."
     let root: URL
     let selectedScript: URL?
     let beforeRun: () -> Bool
@@ -92,7 +93,7 @@ struct CommandPanel: View {
                 Menu {
                     Toggle("SwiftTerm output", isOn: $terminalRenderer)
                     Button("Clear output") { transcript = "" }
-                    if useJavaScript { Button("Reset JavaScript REPL") { resetJavaScript = true }.disabled(running) }
+                    if useJavaScript { Button(resetJavaScript ? "Reset queued" : "Reset JavaScript REPL") { resetJavaScript = true }.disabled(running) }
                     #if NATIVE_PYTHON
                     if usePython {
                         Button(resetREPL ? "Reset queued" : "Reset REPL") { resetREPL = true }.disabled(running)
@@ -119,6 +120,12 @@ struct CommandPanel: View {
                 #endif
             }
         }.padding(8).frame(maxHeight: .infinity)
+        .onChange(of: runtimeTitle) { _, title in
+            historyIndex = history.count
+            draft = ""
+            input = ""
+            transcript = String((transcript + "\n--- " + title + " ---\n").suffix(65536))
+        }
         #if NATIVE_PYTHON
         .sheet(isPresented: $showScriptOptions) {
             NavigationStack {
@@ -252,8 +259,8 @@ struct CommandPanel: View {
     }
     private func runJavaScript(_ source: String, fresh: Bool = false) {
         running = true
-        let reset = resetJavaScript
-        resetJavaScript = false
+        let reset = !fresh && resetJavaScript
+        if !fresh { resetJavaScript = false }
         Task { @MainActor in
             defer { running = false }
             let runtime = fresh ? JavaScriptRuntime() : javascript
@@ -272,8 +279,8 @@ struct CommandPanel: View {
         guard !running, !input.isEmpty, beforeRun() else { return }
         if useJavaScript {
             let line = input
-            if history.last != line { history.append(line) }
-            if history.count > 100 { history.removeFirst(history.count - 100) }
+            if history.last != line { histories[runtimeTitle, default: []].append(line) }
+            if history.count > 100 { histories[runtimeTitle, default: []].removeFirst(history.count - 100) }
             historyIndex = history.count
             draft = ""
             input = ""
@@ -287,8 +294,8 @@ struct CommandPanel: View {
         #endif
         running = true
         let line = input
-        if history.last != line { history.append(line) }
-        if history.count > 100 { history.removeFirst(history.count - 100) }
+        if history.last != line { histories[runtimeTitle, default: []].append(line) }
+        if history.count > 100 { histories[runtimeTitle, default: []].removeFirst(history.count - 100) }
         historyIndex = history.count
         draft = ""
         input = ""
