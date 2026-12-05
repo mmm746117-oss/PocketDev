@@ -228,3 +228,5 @@ User confirms search UI fixes. Added candidate Runestone automatic keyboard acce
 Device screenshots show Runestone dark theme readable but no suggestion for pr. Candidate fix: mount completion toolbar as an arranged subview below Runestone rather than relying on inputAccessoryView; hide when no candidates. No cursor popup yet; actual cause of absent suggestions not confirmed. Verify build and device insertion.
 
 Latest screenshot still no Runestone suggestions. Candidate fix recognizes descendant first responder (Runestone internal text input), defers text-change scheduling one main queue turn, moves suggestion toolbar above editor to avoid keyboard occlusion. Root cause not verified against upstream; build/device verification pending.
+
+Device screenshot confirms Runestone automatic print suggestion for pr after focus/deferred scheduling and top toolbar fix. Insertion and multiple candidates not yet verified. User asks about process candidate; explain current-file declarations versus Python builtins. Next cursor popup and cross-file index.
