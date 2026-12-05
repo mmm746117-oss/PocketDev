@@ -160,6 +160,18 @@ enum DiagnosticSuite {
         #else
         results.append(skip("Offline Git lifecycle"))
         #endif
+        results.append(await check("Native JavaScriptCore") {
+            let js = JavaScriptRuntime()
+            let first = await js.execute("var n = 42; console.log(n)")
+            try require(first.succeeded && first.output.contains("42"), first.output)
+            let second = await js.execute("n * 2")
+            try require(second.succeeded && second.output.contains("84"), second.output)
+            let failure = await js.execute("throw new Error('diagnostic')")
+            try require(!failure.succeeded && failure.output.contains("diagnostic"), failure.output)
+            let reset = await js.execute("typeof n", reset: true)
+            try require(reset.succeeded && reset.output.contains("undefined"), reset.output)
+            return "Console, persistent context, exceptions and reset verified."
+        })
         return results
     }
 }
