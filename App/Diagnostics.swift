@@ -184,6 +184,18 @@ enum DiagnosticSuite {
             }
             return "JSON read and forbidden path rejection verified."
         })
+        results.append(await check("JavaScript local modules") {
+            let helper = try WorkspaceFiles.create(root: root, path: "jsmodules/helper.js")
+            try Data("module.exports = { double: n => n * 2 };".utf8).write(to: helper)
+            let entry = try WorkspaceFiles.create(root: root, path: "jsmodules/entry.js")
+            try Data("module.exports = require('./helper').double(21);".utf8).write(to: entry)
+            let js = JavaScriptRuntime(root: root)
+            let result = await js.execute("require('./jsmodules/entry')")
+            try require(result.succeeded && result.output.contains("42"), result.output)
+            let denied = await js.execute("require('../outside')")
+            try require(!denied.succeeded, "Traversal module unexpectedly loaded")
+            return "Nested local module and traversal rejection verified."
+        })
         return results
     }
 }
