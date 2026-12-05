@@ -13,9 +13,9 @@ struct WorkspaceView: View {
     @State private var showQuickOpen=false
     @State private var showChat=false
     @State private var showCompactChat=false
-    @State private var chatWidth:CGFloat=320
+    @AppStorage("workspaceChatWidth") private var chatWidth:Double=320
     @State private var detailWidth:CGFloat=0
-    @State private var dragStartWidth:CGFloat?
+    @State private var dragStartWidth:Double?
     @State private var createFolderMode=false
     @State private var renamePath:String?
     @State private var renameName=""
@@ -28,6 +28,7 @@ struct WorkspaceView: View {
     @State private var error: String?
     @State private var preview = false
     @State private var showCommands = false
+    @State private var commandDragStart:CGFloat?
     @State private var showDiagnostics = false
     @State private var showOutline = false
     @State private var showSearch = false
@@ -100,9 +101,9 @@ struct WorkspaceView: View {
                         Rectangle().fill(Color.secondary.opacity(0.18)).frame(width:6).contentShape(Rectangle())
                             .gesture(DragGesture(minimumDistance:0).onChanged{v in
                                 if dragStartWidth==nil{dragStartWidth=chatWidth}
-                                chatWidth=max(240,min(460,(dragStartWidth ?? chatWidth)-v.translation.width))
+                                chatWidth=max(240,min(460,(dragStartWidth ?? chatWidth)-Double(v.translation.width)))
                             }.onEnded{_ in dragStartWidth=nil})
-                        chatPane.frame(width:min(chatWidth,max(240,geometry.size.width-250)))
+                        chatPane.frame(width:min(CGFloat(chatWidth),max(240,geometry.size.width-250)))
                     }
                 }.onChange(of:geometry.size.width,initial:true){_,width in detailWidth=width}
             }
@@ -112,7 +113,13 @@ struct WorkspaceView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if showCommands {
                 VStack(spacing: 0) {
-                    HStack { Text("Commands").font(.caption); Spacer(); Button("Small") { commandHeight = 200 }; Button("Large") { commandHeight = 380 }; Button("Close") { showCommands = false } }.padding(8)
+                    Rectangle().fill(Color.secondary.opacity(0.2)).frame(height:8).contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance:0,coordinateSpace:.global).onChanged{v in
+                            if commandDragStart==nil {commandDragStart=commandHeight}
+                            commandHeight=max(160,min(500,(commandDragStart ?? commandHeight)-v.translation.height))
+                        }.onEnded{_ in commandDragStart=nil})
+                        .accessibilityLabel("Resize terminal")
+                    HStack { Text("Terminal").font(.caption); Spacer(); Button("Small") { commandHeight = 200 }; Button("Large") { commandHeight = 380 }; Button("Close") { showCommands = false } }.padding(8)
                     CommandPanel(root: root, selectedScript: loaded == selected ? selected : nil, beforeRun: { save() }, afterRun: { refresh() })
                 }.frame(height: horizontalSizeClass == .compact ? min(commandHeight, 220) : commandHeight).background(.regularMaterial)
             }
@@ -295,7 +302,7 @@ struct WorkspaceView: View {
                     HStack {
                         Text(selected.lastPathComponent + (source != original ? " •" : "")).font(.headline).lineLimit(1).truncationMode(.middle)
                         Spacer()
-                        Button { if horizontalSizeClass == .compact || detailWidth<490 {showCompactChat=true}else{showChat.toggle()} } label:{Image(systemName:"bubble.left.and.bubble.right").accessibilityLabel("AI Chat")}
+                        Button(action:toggleChat) {Image(systemName:"bubble.left.and.bubble.right").accessibilityLabel("AI Chat")}.keyboardShortcut("i",modifiers:[.command,.shift])
                         Menu("Editor") {
                             Button(showCommands ? "Hide commands" : "Show commands") { showCommands.toggle() }
                             Toggle("Runestone", isOn: $advancedEditor)
@@ -350,14 +357,22 @@ struct WorkspaceView: View {
                     }.font(.caption2).foregroundStyle(.secondary).padding(6).background(.bar)
                 }
             } else {
-                ContentUnavailableView("Select a file",systemImage:"doc.text",description:Text("Use the Explorer or Quick Open (⌘P)."))
+                VStack(spacing:16) {
+                    ContentUnavailableView("Select a file",systemImage:"doc.text",description:Text("Use the Explorer or Quick Open (⌘P)."))
+                    Button("Quick Open",systemImage:"magnifyingglass"){showQuickOpen=true}
+                    Button("AI Chat",systemImage:"bubble.left.and.bubble.right",action:toggleChat)
+                }.frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }
     }
+    private func toggleChat() {
+        if horizontalSizeClass == .compact || detailWidth<490 {showCompactChat=true}
+        else {showChat.toggle()}
+    }
     private var chatPane:some View {
-        WorkspaceChatView(path:loaded.map{relativeName($0)},source:loaded != nil && loaded==selected && !preview ? source:nil,
+        WorkspaceChatView(path:loaded.map{relativeName($0)},source:loaded != nil && loaded==selected && !preview && loaded?.pathExtension.lowercased() != "wasm" ? source:nil,
                           apply:{path,before,replacement in
-            guard let loaded,selected==loaded,relativeName(loaded)==path,
+            guard let loaded,selected==loaded,loaded.pathExtension.lowercased() != "wasm",relativeName(loaded)==path,
                   (try? AgentProtocol.validateEdit(expected:before,current:source,replacement:replacement)) != nil else {return false}
             source=replacement;editorJump=EditorJump(line:1);cursorOffset=0;return true
         },advanced:{showCompactChat=false;showChat=false;showAgent=true},close:{showChat=false;showCompactChat=false})
@@ -385,7 +400,8 @@ struct WorkspaceView: View {
         createFolderMode=folder;showCreate=true
     }
     private func renameSelected() {
-        guard let path=renamePath,save(),let lease=RuntimeGate.shared.acquire() else{return}
+        guard let path=renamePath,save() else{return}
+        guard let lease=RuntimeGate.shared.acquire() else{error="Another runtime is busy.";return}
         defer{RuntimeGate.shared.release(lease)}
         do {
             let old=root.appendingPathComponent(path)
@@ -396,7 +412,8 @@ struct WorkspaceView: View {
         }catch{self.error=error.localizedDescription}
     }
     private func deleteSelected() {
-        guard let item=deleteEntry,save(),let lease=RuntimeGate.shared.acquire() else{return}
+        guard let item=deleteEntry,save() else{return}
+        guard let lease=RuntimeGate.shared.acquire() else{error="Another runtime is busy.";return}
         defer{RuntimeGate.shared.release(lease)}
         do {
             try WorkspaceFiles.removeEntry(root:root,path:item.path,directory:item.directory)
@@ -429,7 +446,7 @@ struct WorkspaceView: View {
         catch { self.error = error.localizedDescription }
     }
     @discardableResult private func save() -> Bool {
-        guard let loaded, source != original else { return true }
+        guard let loaded, Data(source.utf8) != Data(original.utf8) else { return true }
         guard loaded.pathExtension.lowercased() != "wasm" else { error = "Binary files cannot be saved as text."; return false }
         do {
             guard try WorkspaceFiles.safeFile(root: root, file: loaded) else {

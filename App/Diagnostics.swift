@@ -356,6 +356,21 @@ enum DiagnosticSuite {
             try require(!bundle.isEmpty && denied,"Remote bundle validation failed")
             return "Offline single-file and bundle payload, path, endpoint and response checks verified; no remote connection or source upload."
         })
+        results.append(await check("Workspace Pro folder explorer and safe file operations") {
+            let folder=root.appendingPathComponent("explorer-fixture",isDirectory:true)
+            try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+            _=try WorkspaceFiles.create(root:folder,path:"src/main.py")
+            _=try WorkspaceFiles.createFolder(root:folder,path:"empty")
+            let entries=try WorkspaceFiles.explorer(root:folder).entries
+            let collapsed=WorkspaceFiles.visibleEntries(entries,expanded:[]).map(\.path)
+            let opened=WorkspaceFiles.visibleEntries(entries,expanded:["src"]).map(\.path)
+            try require(collapsed==["empty","src"] && opened==["empty","src","src/main.py"],"Explorer hierarchy mismatch")
+            let refused=(try? WorkspaceFiles.removeEntry(root:folder,path:"src",directory:true)) == nil
+            _=try WorkspaceFiles.renameFile(root:folder,path:"src/main.py",newName:"app.py")
+            try WorkspaceFiles.removeEntry(root:folder,path:"empty",directory:true)
+            try require(refused && FileManager.default.fileExists(atPath:folder.appendingPathComponent("src/app.py").path),"Unsafe file operation")
+            return "Real empty directories, expansion, safe rename, empty-folder removal and nonempty-folder rejection verified."
+        })
         return results
     }
 }

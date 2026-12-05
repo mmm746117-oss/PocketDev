@@ -19,6 +19,7 @@ struct WorkspaceChatView:View {
     @State private var edit=false
     @State private var settings=false
     @State private var reviewContext=false
+    @State private var contextPreview=""
     @State private var consent=false
     @State private var busy=false
     @State private var status=""
@@ -71,7 +72,7 @@ struct WorkspaceChatView:View {
                 Picker("Mode",selection:$edit){Text("Ask").tag(false);Text("Edit").tag(true)}.pickerStyle(.segmented).onChange(of:edit){_,v in includeFile=v;consent=false}
                 Toggle("Include active file",isOn:$includeFile).disabled(edit || source==nil).font(.caption)
                 if includeFile,let path,let source {
-                    Button("Review "+path+" (\(source.utf8.count) bytes)"){reviewContext=true}.font(.caption).lineLimit(2)
+                    Button("Review "+path+" (\(source.utf8.count) bytes)"){contextPreview=source;reviewContext=true}.font(.caption).lineLimit(2)
                 }
                 Toggle("Include recent conversation",isOn:$includeHistory).font(.caption)
                 TextEditor(text:$prompt).font(.body).frame(height:86).overlay(RoundedRectangle(cornerRadius:6).stroke(Color.secondary.opacity(0.25)))
@@ -86,12 +87,15 @@ struct WorkspaceChatView:View {
             if busy {Button("Cancel request",role:.cancel){task?.cancel()}.padding(6)}
         }
         .onChange(of:prompt){_,_ in consent=false}
+        .onChange(of:model){_,_ in consent=false;turns=[];proposal=nil;captured=nil}
+        .onChange(of:tokens){_,_ in consent=false}
         .onChange(of:includeFile){_,_ in consent=false}
         .onChange(of:includeHistory){_,_ in consent=false}
         .onChange(of:path){_,_ in consent=false}
         .onChange(of:source){_,_ in consent=false}
-        .onDisappear{task?.cancel();key=""}
-        .sheet(isPresented:$reviewContext){NavigationStack{ScrollView{Text(source ?? "").font(.caption.monospaced()).textSelection(.enabled).padding()}.navigationTitle("Active file context").toolbar{Button("Done"){reviewContext=false}}}}
+        .onChange(of:reviewContext){_,v in if !v{contextPreview=""}}
+        .onDisappear{task?.cancel();key="";contextPreview=""}
+        .sheet(isPresented:$reviewContext){NavigationStack{ScrollView{Text(contextPreview).font(.caption.monospaced()).textSelection(.enabled).padding()}.navigationTitle("Active file context").toolbar{Button("Done"){reviewContext=false}}}}
         .sheet(isPresented:$settings){
             NavigationStack {
                 Form {

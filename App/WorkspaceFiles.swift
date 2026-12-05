@@ -82,6 +82,7 @@ enum WorkspaceFiles {
         let base=root.resolvingSymlinksInPath().standardizedFileURL
         let parent=parts.count==1 ? base : try existing(root:base,path:parts.dropLast().joined(separator:"/"),directory:true)
         let result=parent.appendingPathComponent(parts.last!,isDirectory:true)
+        guard !FileManager.default.fileExists(atPath:result.path), (try? result.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink) != true else {throw CocoaError(.fileWriteFileExists)}
         try FileManager.default.createDirectory(at:result,withIntermediateDirectories:false)
         return result
     }
