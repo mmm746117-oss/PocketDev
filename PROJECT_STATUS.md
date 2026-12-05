@@ -226,3 +226,5 @@ Device build #30: user screenshots confirm 14/14 passed, zero failed/skipped, se
 User confirms search UI fixes. Added candidate Runestone automatic keyboard accessory completion using existing lexical engine and shared Unicode-aware prefix extraction for both editors. Runestone API compatibility and insertion require compilation/device verification; not cursor popup or semantic LSP yet. Persistent indexing deferred to next batch.
 
 Device screenshots show Runestone dark theme readable but no suggestion for pr. Candidate fix: mount completion toolbar as an arranged subview below Runestone rather than relying on inputAccessoryView; hide when no candidates. No cursor popup yet; actual cause of absent suggestions not confirmed. Verify build and device insertion.
+
+Latest screenshot still no Runestone suggestions. Candidate fix recognizes descendant first responder (Runestone internal text input), defers text-change scheduling one main queue turn, moves suggestion toolbar above editor to avoid keyboard occlusion. Root cause not verified against upstream; build/device verification pending.
