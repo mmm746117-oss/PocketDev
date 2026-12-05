@@ -15,6 +15,8 @@ struct WorkspaceView: View {
     @State private var showCommands = false
     @State private var showDiagnostics = false
     @State private var showOutline = false
+    @State private var editorJump: EditorJump?
+    @AppStorage("smartIndent") private var smartIndent = true
     #if NATIVE_GIT
     @State private var showGit = false
     #endif
@@ -56,6 +58,7 @@ struct WorkspaceView: View {
                         Spacer()
                         Menu("Editor") {
                             Toggle("Runestone", isOn: $advancedEditor)
+                            Toggle("Continue indentation", isOn: $smartIndent)
                             Button("Code outline") { showOutline = true }.disabled(loaded != selected)
                         }
                         Button("Save") { _ = save() }.disabled(loaded != selected)
@@ -66,7 +69,7 @@ struct WorkspaceView: View {
                     if preview { WebPreview(file: selected, root: root) }
                     else if loaded == selected {
                         if advancedEditor { CodeEditor(text: $source).id(selected) }
-                        else { BasicCodeEditor(text: $source).id(selected) }
+                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent).id(selected) }
                     }
                 }
             } else { ContentUnavailableView("Select a file", systemImage: "doc.text") }
@@ -91,10 +94,15 @@ struct WorkspaceView: View {
         #endif
         .sheet(isPresented: $showDiagnostics) { DiagnosticsView() }
         .sheet(isPresented: $showOutline) {
-            if let loaded { CodeOutlineView(source: source, file: loaded) }
+            if let loaded { CodeOutlineView(source: source, file: loaded) { line in
+                preview = false
+                advancedEditor = false
+                editorJump = EditorJump(line: line)
+            } }
         }
         .task { refresh() }
         .onChange(of: selected) { old, new in
+            editorJump = nil
             loaded = nil
             original = ""
             preview = false
