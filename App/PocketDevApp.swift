@@ -25,6 +25,15 @@ struct WorkspaceView: View {
     @State private var findFile:URL?
     @State private var showGoTo=false
     @State private var lineInput=""
+    @State private var showSplitPicker=false
+    @State private var splitFile:URL?
+    @State private var splitSource=""
+    @State private var splitOriginal=""
+    @State private var splitCursor=0
+    @State private var primaryAction:EditorAction?
+    @State private var secondaryAction:EditorAction?
+    @AppStorage("editorKeyStrip") private var showKeyStrip=true
+    @AppStorage("splitVertical") private var splitVertical=false
     @State private var showPalette=false
     @State private var pendingPaletteAction:CommandPaletteView.Action?
     @State private var showImport=false
@@ -153,6 +162,7 @@ struct WorkspaceView: View {
         }
         .sheet(isPresented:$showCompactChat) { NavigationStack { chatPane.navigationTitle("AI Chat").toolbar{Button("Done"){showCompactChat=false}} } }
         .sheet(isPresented:$showQuickOpen) { QuickOpenView(paths:files.map{relativeName($0)},open:openPath) }
+        .sheet(isPresented:$showSplitPicker){QuickOpenView(paths:files.filter{$0 != selected && $0.pathExtension.lowercased() != "wasm"}.map{relativeName($0)},open:openSplitPath)}
         .sheet(isPresented:$showFind){
             if let file=findFile {
                 EditorFindView(snapshot:findSnapshot,path:relativeName(file),jump:{hit in
@@ -205,7 +215,7 @@ struct WorkspaceView: View {
         } message:{Text("This removes the file or empty folder from your workspace. This cannot be undone.")}
         #if NATIVE_GIT
         .sheet(isPresented: $showGit) {
-            SourceControlView(root: root, selectedPath: selected.map { relativeName($0) }, beforeRun: { save() }, afterSwitch: { selected = nil; loaded = nil; original = ""; source = ""; tabs=[]; refresh() })
+            SourceControlView(root: root, selectedPath: selected.map { relativeName($0) }, beforeRun: { save() }, afterSwitch: { selected = nil; loaded = nil; original = ""; source = ""; tabs=[]; clearSplit(); refresh() })
         }
         #endif
         .sheet(isPresented: $showSearch) {
@@ -328,7 +338,9 @@ struct WorkspaceView: View {
             loaded = nil
             original = ""
             preview = false
+            primaryAction=nil
             if let new {
+                if splitFile==new {clearSplit()}
                 compactColumn = .detail
                 if !tabs.contains(new) {if tabs.count>=32 {tabs.removeFirst()};tabs.append(new)}
                 do {
@@ -346,7 +358,7 @@ struct WorkspaceView: View {
                     pendingSearchJump = nil
                 }
                 catch { source = ""; selectedReadError(error) }
-            } else { source = ""; compactColumn = .sidebar }
+            } else { source = ""; clearSplit(); compactColumn = .sidebar }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { refresh() } else { _ = save(); fileRevision = UUID(); indexRevision = UUID() }
@@ -373,6 +385,12 @@ struct WorkspaceView: View {
                             Toggle("Runestone", isOn: $advancedEditor)
                             Toggle("Continue indentation", isOn: $smartIndent)
                             Toggle("Pair brackets", isOn: $pairBrackets)
+                            Toggle("Coding keys",isOn:$showKeyStrip)
+                            Button("Open second editor"){showSplitPicker=true}
+                            if splitFile != nil {
+                                Toggle("Stack editors vertically",isOn:$splitVertical)
+                                Button("Close second editor"){if saveSplit(){clearSplit()}}
+                            }
                             Button("Find and Replace"){openFind()}.disabled(loaded != selected || selected.pathExtension.lowercased()=="wasm")
                             Button("Go to line"){lineInput="";showGoTo=true}.disabled(loaded != selected || selected.pathExtension.lowercased()=="wasm")
                             Button("Code outline") { showOutline = true }.disabled(loaded != selected)
@@ -380,7 +398,7 @@ struct WorkspaceView: View {
                             Button("Live language intelligence…") { showLiveIntelligence = true }.disabled(loaded != selected || preview || CodeIntelligence.Language.detect(selected) == .plain)
                             Button("Remote execution…") { showRemote = true }.disabled(loaded != selected || preview || RemoteRunProtocol.Language.detect(relativeName(selected)) == nil)
                             Button("Open AI Chat…") { if horizontalSizeClass == .compact || detailWidth<490 {showCompactChat=true}else{showChat=true} }
-                            Button("Advanced Coding Agent…") { showAgent = true }.disabled(loaded != selected || preview || selected.pathExtension.lowercased() == "wasm")
+                            Button("Advanced Coding Agent…") { if saveSplit(){clearSplit();showAgent = true} }.disabled(loaded != selected || preview || selected.pathExtension.lowercased() == "wasm")
                             Button("Workspace symbols") { if save() { showSymbols = true } }
                         }
                         Button { _ = save() } label: {
@@ -394,27 +412,14 @@ struct WorkspaceView: View {
                             }.disabled(loaded != selected)
                         }
                     }.padding(horizontalSizeClass == .compact ? 8 : 16)
-                    #if NATIVE_WASM
-                    if selected.pathExtension.lowercased() == "wasm" {
-                        VStack(spacing:16) {
-                            Image(systemName:"cpu").font(.largeTitle)
-                            Text("WebAssembly binary").font(.headline)
-                            Text("Open Commands → Run Wasm to inspect and invoke a numeric function.").font(.caption)
-                            Button("Open Commands") { showCommands = true }
-                        }.frame(maxWidth:.infinity,maxHeight:.infinity)
-                    } else if preview { WebPreview(file: selected, root: root) }
-                    else if loaded == selected {
-                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 }).id(selected) }
-                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 }).id(selected) }
-                    }
-                    #else
-                    if preview { WebPreview(file: selected, root: root) }
-                    else if loaded == selected {
-                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 }).id(selected) }
-                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 }).id(selected) }
-                    }
-                    #endif
-
+                    if splitFile != nil {
+                        let layout = (splitVertical || horizontalSizeClass == .compact || detailWidth < 650) ? AnyLayout(VStackLayout(spacing:0)):AnyLayout(HStackLayout(spacing:0))
+                        layout {
+                            primaryEditor(selected).frame(maxWidth:.infinity,maxHeight:.infinity)
+                            Divider()
+                            secondaryEditor.frame(maxWidth:.infinity,maxHeight:.infinity)
+                        }
+                    }else{primaryEditor(selected)}
                     HStack(spacing:8) {
                         Text(relativeName(selected)).lineLimit(1)
                         Spacer()
@@ -432,6 +437,72 @@ struct WorkspaceView: View {
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }
+    }
+    @ViewBuilder private func primaryEditor(_ selected:URL)->some View {
+        VStack(spacing:0){
+                    #if NATIVE_WASM
+                    if selected.pathExtension.lowercased() == "wasm" {
+                        VStack(spacing:16) {
+                            Image(systemName:"cpu").font(.largeTitle)
+                            Text("WebAssembly binary").font(.headline)
+                            Text("Open Commands → Run Wasm to inspect and invoke a numeric function.").font(.caption)
+                            Button("Open Commands") { showCommands = true }
+                        }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                    } else if preview { WebPreview(file: selected, root: root) }
+                    else if loaded == selected {
+                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction).id(selected) }
+                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction).id(selected) }
+                    }
+                    #else
+                    if preview { WebPreview(file: selected, root: root) }
+                    else if loaded == selected {
+                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction).id(selected) }
+                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction).id(selected) }
+                    }
+                    #endif
+
+            if showKeyStrip && loaded==selected && !preview && selected.pathExtension.lowercased() != "wasm" {
+                EditorKeyStrip{primaryAction=EditorAction(kind:$0)}
+            }
+        }
+    }
+    private var secondaryEditor:some View {
+        VStack(spacing:0){
+            if let file=splitFile{
+                HStack{
+                    Text(file.lastPathComponent+(Data(splitSource.utf8) != Data(splitOriginal.utf8) ? " •":"")).font(.caption.bold()).lineLimit(1)
+                    Spacer()
+                    Button{showSplitPicker=true}label:{Image(systemName:"folder").accessibilityLabel("Choose second file")}
+                    Button{_=saveSplit()}label:{Image(systemName:"square.and.arrow.down").accessibilityLabel("Save second file")}
+                    Button{if saveSplit(){clearSplit()}}label:{Image(systemName:"xmark").accessibilityLabel("Close second editor")}
+                }.padding(8).background(.bar)
+                if advancedEditor {CodeEditor(text:$splitSource,language:.detect(file),indexDatabase:indexDatabase,relativePath:relativeName(file),onCursor:{splitCursor=$0},action:secondaryAction).id(file)}
+                else {BasicCodeEditor(text:$splitSource,smartIndent:smartIndent,pairBrackets:pairBrackets,language:.detect(file),indexDatabase:indexDatabase,relativePath:relativeName(file),onCursor:{splitCursor=$0},action:secondaryAction).id(file)}
+                if showKeyStrip {EditorKeyStrip{secondaryAction=EditorAction(kind:$0)}}
+                let position=EditorFind.position(splitSource,offset:splitCursor)
+                Text("Ln \(position.line), Col \(position.column)").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+    }
+    private func openSplitPath(_ path:String){
+        guard let file=files.first(where:{relativeName($0)==path}),file != selected,file.pathExtension.lowercased() != "wasm",saveSplit() else{return}
+        do{
+            guard try WorkspaceFiles.safeFile(root:root,file:file),(try file.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? Int.max)<=2_000_000 else{throw EditorFind.Failure.limit}
+            let text=try String(contentsOf:file,encoding:.utf8)
+            guard !text.contains("\0") else{throw EditorFind.Failure.limit}
+            splitSource=text;splitOriginal=text;splitFile=file;splitCursor=0;secondaryAction=nil
+        }catch{self.error=error.localizedDescription}
+    }
+    private func clearSplit(){splitFile=nil;splitSource="";splitOriginal="";splitCursor=0;secondaryAction=nil}
+    @discardableResult private func saveSplit()->Bool {
+        guard let file=splitFile,Data(splitSource.utf8) != Data(splitOriginal.utf8) else{return true}
+        do{
+            guard file != loaded,try WorkspaceFiles.safeFile(root:root,file:file),
+                  (try file.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? Int.max)<=2_000_000,
+                  try Data(contentsOf:file)==Data(splitOriginal.utf8),
+                  splitSource.utf8.count<=2_000_000 else{throw EditorFind.Failure.stale}
+            try Data(splitSource.utf8).write(to:file,options:.atomic);splitOriginal=splitSource;indexRevision=UUID();return true
+        }catch{self.error="Second editor: "+error.localizedDescription;return false}
     }
     private func openFind(){
         guard let loaded,loaded==selected,loaded.pathExtension.lowercased() != "wasm" else{return}
@@ -456,6 +527,7 @@ struct WorkspaceView: View {
         items.append(.init("Source Control","arrow.triangle.branch"){if save(){showGit=true}})
         #endif
         if loaded != nil {
+            items.append(.init("Open second editor","rectangle.split.2x1"){showSplitPicker=true})
             items.append(.init("Find and Replace","magnifyingglass","⌘F"){openFind()})
             items.append(.init("Go to line","number"){lineInput="";showGoTo=true})
             items.append(.init("Code outline","list.bullet.indent"){showOutline=true})
@@ -499,7 +571,7 @@ struct WorkspaceView: View {
             guard let loaded,selected==loaded,loaded.pathExtension.lowercased() != "wasm",relativeName(loaded)==path,
                   (try? AgentProtocol.validateEdit(expected:before,current:source,replacement:replacement)) != nil else {return false}
             source=replacement;editorJump=EditorJump(line:1);cursorOffset=0;return true
-        },advanced:{showCompactChat=false;showChat=false;showAgent=true},close:{showChat=false;showCompactChat=false})
+        },advanced:{if saveSplit(){clearSplit();showCompactChat=false;showChat=false;showAgent=true}},close:{showChat=false;showCompactChat=false})
     }
     private func openPath(_ path:String) {
         guard let file=files.first(where:{relativeName($0)==path}) else{return}
@@ -531,6 +603,7 @@ struct WorkspaceView: View {
             let old=root.appendingPathComponent(path)
             let new=try WorkspaceFiles.renameFile(root:root,path:path,newName:renameName)
             tabs=tabs.map{$0==old ? new:$0}
+            if splitFile==old {splitFile=new}
             if selected==old {selected=new}
             refresh()
         }catch{self.error=error.localizedDescription}
@@ -543,6 +616,7 @@ struct WorkspaceView: View {
             try WorkspaceFiles.removeEntry(root:root,path:item.path,directory:item.directory)
             let file=root.appendingPathComponent(item.path)
             tabs.removeAll{$0==file}
+            if splitFile==file{clearSplit()}
             if selected==file{selected=tabs.last}
             refresh()
         }catch{self.error=item.directory ? "Could not remove folder. Only empty folders can be removed.":error.localizedDescription}
@@ -570,6 +644,7 @@ struct WorkspaceView: View {
         catch { self.error = error.localizedDescription }
     }
     @discardableResult private func save() -> Bool {
+        guard saveSplit() else{return false}
         guard let loaded, Data(source.utf8) != Data(original.utf8) else { return true }
         guard loaded.pathExtension.lowercased() != "wasm" else { error = "Binary files cannot be saved as text."; return false }
         do {

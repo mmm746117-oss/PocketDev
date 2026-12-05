@@ -93,3 +93,25 @@ struct EditorFindView: View {
         }
     }
 }
+
+struct EditorAction {
+    enum Kind {case insert(String), undo, redo}
+    let id=UUID()
+    let kind:Kind
+}
+struct EditorKeyStrip:View {
+    let perform:(EditorAction.Kind)->Void
+    var body:some View {
+        ScrollView(.horizontal,showsIndicators:false){
+            HStack(spacing:12){
+                Button{perform(.undo)}label:{Image(systemName:"arrow.uturn.backward").accessibilityLabel("Undo")}
+                Button{perform(.redo)}label:{Image(systemName:"arrow.uturn.forward").accessibilityLabel("Redo")}
+                Divider().frame(height:20)
+                Button("Tab"){perform(.insert("    "))}
+                ForEach(["(",")","[","]","{","}","<",">","=",":",";","_","/","\\","\"","'","|","&","#"],id:\.self){key in
+                    Button(key){perform(.insert(key))}
+                }
+            }.font(.system(.footnote,design:.monospaced)).padding(.horizontal,10).padding(.vertical,6)
+        }.background(.bar)
+    }
+}

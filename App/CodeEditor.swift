@@ -17,6 +17,7 @@ struct CodeEditor: UIViewRepresentable {
     var indexDatabase: URL? = nil
     var relativePath = ""
     var onCursor: (Int) -> Void = { _ in }
+    var action: EditorAction? = nil
     private var grammar: TreeSitterLanguage? {
         switch language {
         case .python: return .python
@@ -67,6 +68,20 @@ struct CodeEditor: UIViewRepresentable {
         guard let view = context.coordinator.activeView else { return }
         context.coordinator.parent = self
         if view.text != text { view.text = text }
+        if let action,context.coordinator.lastAction != action.id {
+            context.coordinator.lastAction=action.id
+            let expected=text
+            let coordinator=context.coordinator
+            DispatchQueue.main.async { [weak view,weak coordinator] in
+                guard let view,let coordinator,coordinator.parent.action?.id==action.id,
+                      view.window != nil,view.markedTextRange==nil,Data(view.text.utf8)==Data(expected.utf8) else{return}
+                switch action.kind {
+                case .insert(let value): _=view.becomeFirstResponder();view.insertText(value)
+                case .undo: view.undoManager?.undo()
+                case .redo: view.undoManager?.redo()
+                }
+            }
+        }
         if let jump, context.coordinator.lastJump != jump.id {
             context.coordinator.lastJump = jump.id
             if let range = jump.range(in: text) {
@@ -105,6 +120,7 @@ struct CodeEditor: UIViewRepresentable {
         private var cursor = 0
         private var prefix = ""
         var lastJump: UUID?
+        var lastAction: UUID?
         private var highlighted = 0
         var menuVisible: Bool { !accessory.isHidden && !candidates.isEmpty }
         lazy var accessory: UIStackView = {
@@ -122,7 +138,7 @@ struct CodeEditor: UIViewRepresentable {
                 row.removeFromSuperview()
             }
         }
-        init(_ parent: CodeEditor) { self.parent = parent }
+        init(_ parent: CodeEditor) { self.parent = parent; lastAction=parent.action?.id }
         func textViewDidChange(_ textView: Runestone.TextView) {
             parent.text = textView.text
             DispatchQueue.main.async { [weak self, weak textView] in
@@ -232,6 +248,7 @@ struct BasicCodeEditor: UIViewRepresentable {
     var indexDatabase: URL? = nil
     var relativePath = ""
     var onCursor: (Int) -> Void = { _ in }
+    var action: EditorAction? = nil
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
@@ -253,6 +270,20 @@ struct BasicCodeEditor: UIViewRepresentable {
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.parent = self
         if view.text != text { view.text = text }
+        if let action,context.coordinator.lastAction != action.id {
+            context.coordinator.lastAction=action.id
+            let expected=text
+            let coordinator=context.coordinator
+            DispatchQueue.main.async { [weak view,weak coordinator] in
+                guard let view,let coordinator,coordinator.parent.action?.id==action.id,
+                      view.window != nil,view.markedTextRange==nil,Data((view.text ?? "").utf8)==Data(expected.utf8) else{return}
+                switch action.kind {
+                case .insert(let value): _=view.becomeFirstResponder();view.insertText(value)
+                case .undo: view.undoManager?.undo()
+                case .redo: view.undoManager?.redo()
+                }
+            }
+        }
         if let jump, context.coordinator.lastJump != jump.id {
             context.coordinator.lastJump = jump.id
             if let range = jump.range(in: text) {
@@ -325,8 +356,9 @@ struct BasicCodeEditor: UIViewRepresentable {
         func textViewDidEndEditing(_ textView: UITextView) { completionTask?.cancel(); clearSuggestions(); activeView = nil }
         func textViewDidChangeSelection(_ textView: UITextView) { parent.onCursor(textView.selectedRange.location); schedule(textView) }
         var lastJump: UUID?
+        var lastAction: UUID?
         var parent: BasicCodeEditor
-        init(_ parent: BasicCodeEditor) { self.parent = parent }
+        init(_ parent: BasicCodeEditor) { self.parent = parent; lastAction=parent.action?.id }
         func textViewDidChange(_ textView: UITextView) { parent.text = textView.text; schedule(textView) }
         func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText replacement: String) -> Bool {
             if parent.pairBrackets, parent.language != .plain, view.markedTextRange == nil, range.length == 0,
