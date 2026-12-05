@@ -17,6 +17,7 @@ struct WorkspaceView: View {
     @State private var showOutline = false
     @State private var editorJump: EditorJump?
     @AppStorage("smartIndent") private var smartIndent = true
+    @AppStorage("pairBrackets") private var pairBrackets = true
     #if NATIVE_GIT
     @State private var showGit = false
     #endif
@@ -59,6 +60,7 @@ struct WorkspaceView: View {
                         Menu("Editor") {
                             Toggle("Runestone", isOn: $advancedEditor)
                             Toggle("Continue indentation", isOn: $smartIndent)
+                            Toggle("Pair brackets", isOn: $pairBrackets)
                             Button("Code outline") { showOutline = true }.disabled(loaded != selected)
                         }
                         Button("Save") { _ = save() }.disabled(loaded != selected)
@@ -69,7 +71,7 @@ struct WorkspaceView: View {
                     if preview { WebPreview(file: selected, root: root) }
                     else if loaded == selected {
                         if advancedEditor { CodeEditor(text: $source).id(selected) }
-                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, language: .detect(selected)).id(selected) }
+                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected)).id(selected) }
                     }
                 }
             } else { ContentUnavailableView("Select a file", systemImage: "doc.text") }
