@@ -72,7 +72,7 @@ enum DiagnosticSuite {
             let library = Bundle.main.resourceURL!.appendingPathComponent("python3.13")
             PDResetPythonConsole()
             defer { PDResetPythonConsole() }
-            let status = await CommandPanel.python.execute(source: "import math\nprint(sum(range(101)), math.isqrt(81))", library: library)
+            let status = await CommandPanel.python.execute(source: "import sys, os\nprint(sys.executable)\nprint(\"math framework exists:\", os.path.isfile(os.path.join(os.path.dirname(sys.executable), \"Frameworks/math.framework/math\")))\nimport math\nprint(sum(range(101)), math.isqrt(81))", library: library)
             let actual = PDDrainPythonOutput() + status
             try require(actual.contains("5050 9") && !actual.contains("[exit"), actual)
             return actual
