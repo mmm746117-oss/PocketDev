@@ -69,11 +69,21 @@ struct CodeEditor: UIViewRepresentable {
         private var snapshot = ""
         private var cursor = 0
         private var prefix = ""
-        lazy var accessory: UIToolbar = {
-            let bar = UIToolbar()
-            bar.sizeToFit()
+        lazy var accessory: UIStackView = {
+            let bar = UIStackView()
+            bar.axis = .vertical
+            bar.distribution = .fillEqually
+            bar.backgroundColor = .secondarySystemBackground
+            bar.layer.borderWidth = 1
+            bar.layer.borderColor = UIColor.separator.cgColor
             return bar
         }()
+        private func clearRows() {
+            for row in accessory.arrangedSubviews {
+                accessory.removeArrangedSubview(row)
+                row.removeFromSuperview()
+            }
+        }
         init(_ parent: CodeEditor) { self.parent = parent }
         func textViewDidChange(_ textView: Runestone.TextView) {
             parent.text = textView.text
@@ -83,13 +93,13 @@ struct CodeEditor: UIViewRepresentable {
         }
         func textViewDidChangeSelection(_ textView: Runestone.TextView) { schedule(textView) }
         func textViewDidBeginEditing(_ textView: Runestone.TextView) { schedule(textView) }
-        func textViewDidEndEditing(_ textView: Runestone.TextView) { task?.cancel(); candidates = []; accessory.items = []; accessory.isHidden = true }
+        func textViewDidEndEditing(_ textView: Runestone.TextView) { task?.cancel(); candidates = []; clearRows(); accessory.isHidden = true }
         private func focused(_ view: UIView) -> Bool {
             view.isFirstResponder || view.subviews.contains { focused($0) }
         }
         private func schedule(_ view: Runestone.TextView) {
             task?.cancel()
-            candidates = []; accessory.items = []; accessory.isHidden = true
+            candidates = []; clearRows(); accessory.isHidden = true
             activeView = view
             guard focused(view), view.markedTextRange == nil, view.selectedRange.length == 0, parent.language != .plain else { return }
             let source = view.text
@@ -106,10 +116,19 @@ struct CodeEditor: UIViewRepresentable {
                 self.snapshot = source; self.cursor = end; self.prefix = token
                 self.candidates = Array(matches.prefix(4))
                 self.accessory.isHidden = self.candidates.isEmpty
-                self.accessory.items = self.candidates.enumerated().map { index, candidate in
-                    let item = UIBarButtonItem(title: candidate, style: .plain, target: self, action: #selector(self.accept(_:)))
-                    item.tag = index
-                    return item
+                self.clearRows()
+                for (index, candidate) in self.candidates.enumerated() {
+                    let button = UIButton(type: .system)
+                    var configuration = UIButton.Configuration.plain()
+                    configuration.title = candidate
+                    configuration.image = UIImage(systemName: "textformat")
+                    configuration.imagePadding = 10
+                    configuration.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10)
+                    button.configuration = configuration
+                    button.contentHorizontalAlignment = .leading
+                    button.tag = index
+                    button.addTarget(self, action: #selector(self.accept(_:)), for: .touchUpInside)
+                    self.accessory.addArrangedSubview(button)
                 }
                 self.positionSuggestions(view)
             }
@@ -118,8 +137,8 @@ struct CodeEditor: UIViewRepresentable {
             guard let host, !candidates.isEmpty, let selection = view.selectedTextRange else { accessory.isHidden = true; return }
             let caret = view.convert(view.caretRect(for: selection.end), to: host)
             guard !caret.isNull, !caret.isInfinite, host.bounds.intersects(caret.insetBy(dx: -2, dy: -2)) else { accessory.isHidden = true; return }
-            let width = min(host.bounds.width, max(120, CGFloat(candidates.count) * 110))
-            let height: CGFloat = 44
+            let width = min(host.bounds.width, 260)
+            let height: CGFloat = CGFloat(candidates.count) * 38
             let x = max(0, min(caret.minX, host.bounds.width - width))
             let y = caret.maxY + height + 4 <= host.bounds.height ? caret.maxY + 4 : max(0, caret.minY - height - 4)
             accessory.frame = CGRect(x: x, y: y, width: width, height: height)
@@ -127,10 +146,10 @@ struct CodeEditor: UIViewRepresentable {
             accessory.clipsToBounds = true
             accessory.isHidden = false
         }
-        @objc private func accept(_ item: UIBarButtonItem) {
+        @objc private func accept(_ item: UIButton) {
             guard let view = activeView, candidates.indices.contains(item.tag), view.text == snapshot, view.selectedRange == NSRange(location: cursor, length: 0), view.markedTextRange == nil else { return }
             let suffix = String(candidates[item.tag].dropFirst(prefix.count))
-            candidates = []; accessory.items = []; accessory.isHidden = true
+            candidates = []; clearRows(); accessory.isHidden = true
             view.insertText(suffix)
         }
     }
