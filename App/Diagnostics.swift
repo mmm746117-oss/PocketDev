@@ -31,6 +31,36 @@ enum DiagnosticSuite {
     static func skip(_ name: String) -> DiagnosticResult {
         DiagnosticResult(name: name, outcome: "SKIP", detail: "Not included in this build", milliseconds: 0)
     }
+    static func online() async -> [DiagnosticResult] {
+        #if NATIVE_GIT
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("PocketDev-Online-" + UUID().uuidString)
+        do { try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true) }
+        catch { return [DiagnosticResult(name: "Online test workspace", outcome: "FAIL", detail: error.localizedDescription, milliseconds: 0)] }
+        defer { try? FileManager.default.removeItem(at: root) }
+        let git = GitService(root: root)
+        let url = "https://github.com/octocat/Hello-World.git"
+        let clone = await check("Public HTTPS clone") {
+            let result = await git.run(.clone(url, "sample", "", ""))
+            try require(result.status == 0, result.output)
+            return result.output
+        }
+        guard clone.outcome == "PASS" else { return [clone] }
+        let child = GitService(root: root.appendingPathComponent("sample"))
+        let fetch = await check("HTTPS fetch") {
+            let result = await child.run(.fetch("", ""))
+            try require(result.status == 0, result.output)
+            return result.output
+        }
+        let pull = await check("Clean upstream pull") {
+            let result = await child.run(.pull("", ""))
+            try require(result.status == 0, result.output)
+            return result.output
+        }
+        return [clone, fetch, pull]
+        #else
+        return [skip("Online Git")]
+        #endif
+    }
     static func run() async -> [DiagnosticResult] {
         var results: [DiagnosticResult] = []
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("PocketDev-Diagnostics-"+UUID().uuidString, isDirectory: true).resolvingSymlinksInPath()
@@ -149,7 +179,15 @@ struct DiagnosticsView: View {
                             busy = false
                         }
                     }.disabled(busy)
+                    Button("Run Online Git Tests") {
+                        busy = true
+                        Task {
+                            results = await DiagnosticSuite.online()
+                            busy = false
+                        }
+                    }.disabled(busy)
                     if busy { ProgressView("Running native tests…") }
+                    Text("Online tests clone a public sample into temporary storage. No push or credentials.") .font(.caption)
                     Text("Uses disposable files. Manual UI and interactive input checks are not included.")
                         .font(.caption)
                 }
