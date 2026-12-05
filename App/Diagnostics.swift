@@ -44,7 +44,9 @@ enum DiagnosticSuite {
             try require(result.status == 0, result.output)
             return result.output
         }
-        guard clone.outcome == "PASS" else { return [clone] }
+        guard clone.outcome == "PASS" else {
+            return [clone] + ["HTTPS fetch", "Clean upstream pull", "Remote destination protection"].map { DiagnosticResult(name: $0, outcome: "SKIP", detail: "Public clone prerequisite failed", milliseconds: 0) }
+        }
         let child = GitService(root: root.appendingPathComponent("sample"))
         let fetch = await check("HTTPS fetch") {
             let result = await child.run(.fetch("", "", url))
@@ -227,17 +229,19 @@ struct DiagnosticsView: View {
         NavigationStack {
             List {
                 Section {
-                    Button("Run All Tests") {
+                    Button("Run All Tests (Offline + Online)") {
                         busy = true
                         Task {
+                            results = []
                             results = await DiagnosticSuite.run()
+                            results += await DiagnosticSuite.online()
                             busy = false
                         }
                     }.disabled(busy)
-                    Button("Run Online Git Tests") {
+                    Button("Run Offline Tests Only") {
                         busy = true
                         Task {
-                            results = await DiagnosticSuite.online()
+                            results = await DiagnosticSuite.run()
                             busy = false
                         }
                     }.disabled(busy)
@@ -247,6 +251,9 @@ struct DiagnosticsView: View {
                         .font(.caption)
                 }
                 Section("Results") {
+                    if !results.isEmpty {
+                        Text("\(results.filter { $0.outcome == "PASS" }.count)/\(results.count) passed · \(results.filter { $0.outcome == "FAIL" }.count) failed · \(results.filter { $0.outcome == "SKIP" }.count) skipped").font(.headline)
+                    }
                     ForEach(results) { result in
                         VStack(alignment: .leading) {
                             Text(result.outcome + " — " + result.name).font(.headline)
