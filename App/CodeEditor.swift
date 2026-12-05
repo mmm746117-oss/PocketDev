@@ -32,6 +32,7 @@ struct BasicCodeEditor: UIViewRepresentable {
     @Binding var text: String
     var jump: EditorJump? = nil
     var smartIndent = true
+    var language: CodeIntelligence.Language = .plain
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
@@ -47,6 +48,7 @@ struct BasicCodeEditor: UIViewRepresentable {
         view.smartDashesType = .no
         view.text = text
         view.delegate = context.coordinator
+        view.inputAccessoryView = context.coordinator.accessory
         return view
     }
     func updateUIView(_ view: UITextView, context: Context) {
@@ -61,6 +63,43 @@ struct BasicCodeEditor: UIViewRepresentable {
         }
     }
     final class Coordinator: NSObject, UITextViewDelegate {
+        weak var activeView: UITextView?
+        lazy var accessory: UIToolbar = {
+            let bar = UIToolbar()
+            bar.items = [UIBarButtonItem(title: "Complete", style: .plain, target: self, action: #selector(complete)), UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)]
+            bar.sizeToFit()
+            return bar
+        }()
+        @objc private func complete() {
+            guard let view = activeView, view.markedTextRange == nil, view.selectedRange.length == 0 else { return }
+            let source = view.text ?? ""
+            let ns = source as NSString
+            let end = view.selectedRange.location
+            guard end <= ns.length else { return }
+            let start = max(0, end - 128)
+            let prefix = String(ns.substring(with: NSRange(location: start, length: end - start)).reversed().prefix { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "$" }.reversed())
+            let language = parent.language
+            guard !prefix.isEmpty else { return }
+            Task { @MainActor in
+                let candidates = await Task.detached { CodeIntelligence.completions(prefix: prefix, symbols: CodeIntelligence.symbols(in: source, language: language), language: language) }.value
+                guard view.text == source, view.selectedRange == NSRange(location: end, length: 0), view.markedTextRange == nil else { return }
+                guard let controller = view.window?.rootViewController else { return }
+                var presenter = controller
+                while let next = presenter.presentedViewController { presenter = next }
+                let alert = UIAlertController(title: "Completions", message: candidates.isEmpty ? "No matching suggestions" : nil, preferredStyle: .actionSheet)
+                for candidate in candidates.prefix(12) {
+                    alert.addAction(UIAlertAction(title: candidate, style: .default) { _ in
+                        guard view.text == source, view.selectedRange == NSRange(location: end, length: 0) else { return }
+                        view.insertText(String(candidate.dropFirst(prefix.count)))
+                    })
+                }
+                alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+                alert.popoverPresentationController?.sourceView = view
+                alert.popoverPresentationController?.sourceRect = view.bounds
+                presenter.present(alert, animated: true)
+            }
+        }
+        func textViewDidBeginEditing(_ textView: UITextView) { activeView = textView }
         var lastJump: UUID?
         var parent: BasicCodeEditor
         init(_ parent: BasicCodeEditor) { self.parent = parent }
