@@ -27,6 +27,43 @@ enum WasmRuntime {
     static func execute(bytes:Data,export:String,args:[Int32]) async -> Result {
         await Task.detached(priority:.userInitiated) { invoke(bytes:bytes,export:export,args:args) }.value
     }
+    static func numeric(file:URL,root:URL,export:String?,arguments:String = "") async -> Result {
+        await Task.detached(priority:.userInitiated) {
+            do {
+                guard file.pathExtension.lowercased() == "wasm", try WorkspaceFiles.safeFile(root:root,file:file) else {
+                    return Result(output:"Invalid workspace WebAssembly file.",succeeded:false)
+                }
+                let handle = try FileHandle(forReadingFrom:file)
+                defer { try? handle.close() }
+                let data = try handle.read(upToCount:1_048_577) ?? Data()
+                return invokeNumeric(data,export:export,arguments:arguments)
+            } catch { return Result(output:error.localizedDescription,succeeded:false) }
+        }.value
+    }
+    static func numeric(bytes:Data,export:String?,arguments:String = "") async -> Result {
+        await Task.detached(priority:.userInitiated) { invokeNumeric(bytes,export:export,arguments:arguments) }.value
+    }
+    private static func invokeNumeric(_ data:Data,export:String?,arguments:String) -> Result {
+        let name = Array((export ?? "").utf8), args = Array(arguments.utf8)
+        guard !data.isEmpty, data.count <= 1_048_576, name.count <= 128, args.count <= 1024,
+              export == nil || !name.isEmpty, let lease = RuntimeGate.shared.acquire() else {
+            return Result(output:"Invalid input, oversized module or another runtime is busy.",succeeded:false)
+        }
+        defer { RuntimeGate.shared.release(lease) }
+        var out = [UInt8](repeating:0,count:32768)
+        let status = data.withUnsafeBytes { data in
+            name.withUnsafeBufferPointer { name in
+                args.withUnsafeBufferPointer { args in
+                    out.withUnsafeMutableBufferPointer { out in
+                        pd_wasm_numeric(data.bindMemory(to:UInt8.self).baseAddress,data.count,
+                            name.baseAddress,name.count,args.baseAddress,args.count,out.baseAddress,out.count)
+                    }
+                }
+            }
+        }
+        let text = String(decoding:out.prefix(while:{$0 != 0}),as:UTF8.self)
+        return Result(output:status != 0 && text.isEmpty ? "WebAssembly call failed (\(status))." : text,succeeded:status == 0)
+    }
     private static func invoke(bytes:Data,export:String,args:[Int32]) -> Result {
         guard bytes.count <= 1_048_576, !bytes.isEmpty, !export.isEmpty, export.utf8.count <= 128, args.count <= 2,
               let lease = RuntimeGate.shared.acquire() else {

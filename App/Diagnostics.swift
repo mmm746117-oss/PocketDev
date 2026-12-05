@@ -291,7 +291,11 @@ enum DiagnosticSuite {
             let spin = await WasmRuntime.execute(bytes:WasmRuntime.spinFixture,export:"spin",args:[])
             let invalid = await WasmRuntime.execute(bytes:Data("not wasm".utf8),export:"add",args:[])
             try require(sum.succeeded && sum.output == "42" && !spin.succeeded && spin.output.lowercased().contains("fuel") && !invalid.succeeded, "Wasm result, fuel or validation failed")
-            return "Native import-free Wasm returned 42; infinite loop fuel trap and invalid binary rejected."
+            let metadata = await WasmRuntime.numeric(bytes:WasmRuntime.addFixture,export:nil)
+            let dynamic = await WasmRuntime.numeric(bytes:WasmRuntime.addFixture,export:"add",arguments:"19 23")
+            let bad = await WasmRuntime.numeric(bytes:WasmRuntime.addFixture,export:"add",arguments:"19")
+            try require(metadata.succeeded && metadata.output == "add\ti32,i32\ti32" && dynamic.succeeded && dynamic.output == "i32: 42" && !bad.succeeded, "Dynamic Wasm export inspection or typed invocation failed")
+            return "Native import-free Wasm returned 42; signature inspection, typed calls, wrong arity, infinite loop fuel and invalid binary verified."
         })
         #endif
         return results
