@@ -196,6 +196,14 @@ enum DiagnosticSuite {
             try require(!denied.succeeded, "Traversal module unexpectedly loaded")
             return "Nested local module and traversal rejection verified."
         })
+        results.append(await check("Offline code intelligence") {
+            let language = CodeIntelligence.Language.detect(URL(fileURLWithPath: "sample.py"))
+            let symbols = CodeIntelligence.symbols(in: "class Example:\n    def process(self):\n        pass", language: language)
+            try require(language == .python && symbols.map(\.name) == ["Example", "process"] && symbols.map(\.line) == [1, 2], "Incorrect declaration index")
+            let candidates = CodeIntelligence.completions(prefix: "pr", symbols: symbols, language: language)
+            try require(candidates.contains("print") && candidates.contains("process"), "Missing completion candidates")
+            return "Language detection, declaration lines and prefix suggestions verified."
+        })
         return results
     }
 }
