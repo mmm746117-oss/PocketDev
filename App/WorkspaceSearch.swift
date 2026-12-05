@@ -30,7 +30,7 @@ enum WorkspaceSearch {
                 entries.skipDescendants()
                 continue
             }
-            guard values.isRegularFile == true, let size = values.fileSize, size <= 1_048_576, WorkspaceFiles.safeFile(root: root, file: file) else { continue }
+            guard values.isRegularFile == true, let size = values.fileSize, size <= 1_048_576, (try? WorkspaceFiles.safeFile(root: root, file: file)) == true else { continue }
             if bytes + size > 32 * 1024 * 1024 { limited = true; break }
             guard let handle = try? FileHandle(forReadingFrom: file) else { continue }
             let data = try? handle.read(upToCount: 1_048_577)
