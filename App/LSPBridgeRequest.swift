@@ -42,7 +42,7 @@ enum LSPBridgeRequest {
         let components = path.split(separator:"/",omittingEmptySubsequences:false)
         guard !components.isEmpty, path.utf8.count <= 1024,
               components.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") && !$0.contains("\\") && !$0.contains(":") && !$0.contains("\0") }) else { throw Failure.path }
-        guard source.utf8.count <= 262144, language != .plain else { throw Failure.source }
+        guard source.utf8.count <= 262144, !source.contains("\0"), language != .plain else { throw Failure.source }
         let position = try LanguageServerProtocol.Position.fromOffset(cursor,source:source)
         return try JSONSerialization.data(withJSONObject:["path":path,"text":source,"language":language.rawValue,"method":method.rawValue,"position":position.json])
     }

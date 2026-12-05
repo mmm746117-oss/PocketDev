@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import signal
 import ssl
 import subprocess
 import threading
@@ -83,7 +84,9 @@ def query(root, command, request, timeout=12):
     messages = queue.Queue(maxsize=16)
     stop = threading.Event()
     # Never use shell=True; executable/arguments are configured by the host operator only.
-    process = subprocess.Popen(command, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    environment = {k: v for k, v in os.environ.items() if k != 'POCKETDEV_LSP_TOKEN'}
+    process = subprocess.Popen(command, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, env=environment, start_new_session=os.name == 'posix')
     def reader():
         try:
             while not stop.is_set():
@@ -149,7 +152,7 @@ def query(root, command, request, timeout=12):
         send("initialized")
         send("textDocument/didOpen", {"textDocument":{"uri":uri,"languageId":language,"version":1,"text":text}})
         params = {"textDocument":{"uri":uri},"position":pos}
-        if method == "references" or method == "textDocument/references":
+        if method == "textDocument/references":
             params["context"] = {"includeDeclaration":True}
         send(method, params, id=2)
         answer = wait(2)
@@ -158,13 +161,26 @@ def query(root, command, request, timeout=12):
         return answer
     finally:
         stop.set()
-        if process.poll() is None:
-            process.terminate()
+        # On POSIX terminate the process group as well as its direct child.
+        if os.name == "posix":
             try:
-                process.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=1)
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        elif process.poll() is None:
+            process.terminate()
+        try:
+            process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            pass
+        if os.name == "posix":
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        elif process.poll() is None:
+            process.kill()
+        process.wait(timeout=1)
         process.stdin.close()
         process.stdout.close()
 
@@ -201,6 +217,20 @@ def make_handler(root, command, token):
                 self.reply(400,{"error":"request or server failed"})
     return Handler
 
+class TLSHTTPServer(HTTPServer):
+    # Set a timeout before TLS handshake, not only inside the HTTP handler.
+    def __init__(self, address, handler, context):
+        self.context = context
+        super().__init__(address, handler)
+    def get_request(self):
+        connection, address = super().get_request()
+        try:
+            connection.settimeout(8)
+            return self.context.wrap_socket(connection, server_side=True), address
+        except OSError:
+            connection.close()
+            raise
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", required=True, type=Path)
@@ -220,8 +250,7 @@ def main():
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(args.cert,args.key)
-    with HTTPServer((args.bind,args.port),make_handler(root,command,token)) as server:
-        server.socket = context.wrap_socket(server.socket,server_side=True)
+    with TLSHTTPServer((args.bind,args.port),make_handler(root,command,token),context) as server:
         print("PocketDev HTTPS LSP bridge listening (no request logging)",flush=True)
         server.serve_forever()
 

@@ -25,6 +25,7 @@ struct LiveIntelligenceView: View {
                         .onChange(of:endpoint) { _,_ in consent = false }
                     SecureField("Bridge token (session only)",text:$token)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .onChange(of:token) { _,_ in consent = false }
                     Picker("Operation",selection:$method) {
                         ForEach(LSPBridgeRequest.Method.allCases,id:\.self) { value in Text(value.title).tag(value) }
                     }
@@ -34,7 +35,7 @@ struct LiveIntelligenceView: View {
                     Button("Request " + method.title) { run() }
                         .disabled(!consent || busy || language == .plain)
                     if busy { Button("Cancel",role:.cancel) { task?.cancel() }; ProgressView() }
-                }.disabled(false)
+                }
                 if !suggestions.isEmpty {
                     Section("Insert plain identifier") {
                         ForEach(suggestions,id:\.self) { value in
