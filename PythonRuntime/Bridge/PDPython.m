@@ -137,6 +137,15 @@ NSString *PDRunPython(NSString *source, NSURL *library, BOOL repl, BOOL reset, i
         PyEval_SaveThread();
     }
     PyGILState_STATE gil = PyGILState_Ensure();
+    // iOS path initialization may replace PyConfig.executable with "python3".
+    // Set the actual guest executable before any extension imports.
+    NSString *guestPath = [library.URLByDeletingLastPathComponent.path stringByAppendingPathComponent:@"PocketDev"];
+    PyObject *guest = PyUnicode_DecodeFSDefault(guestPath.fileSystemRepresentation);
+    if (!guest) { PyErr_Clear(); PyGILState_Release(gil); return @"Cannot encode guest executable path."; }
+    int pathResult = PySys_SetObject("executable", guest);
+    if (!pathResult) pathResult = PySys_SetObject("_base_executable", guest);
+    Py_DECREF(guest);
+    if (pathResult) { PyErr_Clear(); PyGILState_Release(gil); return @"Cannot configure guest executable path."; }
     PyObject *globals = PyDict_New();
     if (!globals) { PyErr_Clear(); PyGILState_Release(gil); return @"Cannot allocate Python namespace."; }
     PyObject *writer = PyCFunction_New(&writeMethod, NULL);
