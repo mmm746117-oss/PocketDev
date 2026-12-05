@@ -359,7 +359,15 @@ static BOOL PDHTTPSURL(NSString *url) {
     return [parts.scheme.lowercaseString isEqualToString:@"https"] && parts.host.length &&
         !parts.user && !parts.password && !parts.query && !parts.fragment;
 }
-NSString *PDGitClone(NSURL *root, NSString *url, NSString *folder, int *status) {
+typedef struct { const char *username; const char *token; const char *url; BOOL attempted; } PDCredentials;
+static int PDCredentialCallback(git_credential **out, const char *url, const char *username, unsigned int allowed, void *payload) {
+    PDCredentials *auth = payload;
+    if (!auth || auth->attempted || !auth->token || !*auth->token || !url || strcmp(url, auth->url) != 0 ||
+        !(allowed & GIT_CREDENTIAL_USERPASS_PLAINTEXT)) return GIT_PASSTHROUGH;
+    auth->attempted = YES;
+    return git_credential_userpass_plaintext_new(out, auth->username, auth->token);
+}
+NSString *PDGitClone(NSURL *root, NSString *url, NSString *folder, NSString *username, NSString *token, int *status) {
     *status = -1;
     if (!PDHTTPSURL(url)) return @"Plain HTTPS URL required.";
     NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"];
@@ -373,6 +381,9 @@ NSString *PDGitClone(NSURL *root, NSString *url, NSString *folder, int *status) 
     if (rc < 0) return PDGitError(rc, status);
     git_repository *repo = NULL;
     git_clone_options options = GIT_CLONE_OPTIONS_INIT;
+    PDCredentials auth = {username.UTF8String, token.UTF8String, url.UTF8String, NO};
+    options.fetch_opts.callbacks.credentials = PDCredentialCallback;
+    options.fetch_opts.callbacks.payload = &auth;
     options.fetch_opts.follow_redirects = GIT_REMOTE_REDIRECT_NONE;
     rc = git_clone(&repo, url.UTF8String, destination.path.fileSystemRepresentation, &options);
     NSString *result = rc < 0 ? PDGitError(rc, status) : [NSString stringWithFormat:@"Cloned into %@.", folder];
@@ -381,7 +392,7 @@ NSString *PDGitClone(NSURL *root, NSString *url, NSString *folder, int *status) 
     // Preserve partial files on failure rather than recursively deleting a potentially changed path.
     return result;
 }
-NSString *PDGitFetch(NSURL *root, int *status) {
+NSString *PDGitFetch(NSURL *root, NSString *username, NSString *token, int *status) {
     int rc = git_libgit2_init();
     if (rc < 0) return PDGitError(rc, status);
     git_repository *repo = NULL;
@@ -397,6 +408,9 @@ NSString *PDGitFetch(NSURL *root, int *status) {
     }
     if (!rc) {
         git_fetch_options options = GIT_FETCH_OPTIONS_INIT;
+        PDCredentials auth = {username.UTF8String, token.UTF8String, git_remote_url(remote), NO};
+        options.callbacks.credentials = PDCredentialCallback;
+        options.callbacks.payload = &auth;
         options.follow_redirects = GIT_REMOTE_REDIRECT_NONE;
         rc = git_remote_fetch(remote, NULL, &options, NULL);
     }
