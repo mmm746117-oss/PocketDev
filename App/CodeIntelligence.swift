@@ -34,11 +34,13 @@ enum CodeIntelligence {
         }
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
         var result: [Symbol] = []
-        for (index, line) in source.components(separatedBy: .newlines).enumerated() {
-            if result.count >= 2000 { break }
+        var index = 0
+        source.enumerateLines { line, stop in
+            index += 1
+            if result.count >= 2000 { stop = true; return }
             if let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
                let range = Range(match.range(at: 1), in: line) {
-                result.append(Symbol(name: String(line[range]), line: index + 1))
+                result.append(Symbol(name: String(line[range]), line: index))
             }
         }
         return result
@@ -53,6 +55,8 @@ enum CodeIntelligence {
         case .rust: keywords = ["fn","struct","enum","trait","impl","let","mut","pub","use","match","return","async","await"]
         default: keywords = []
         }
-        return Array(Set(keywords + symbols.map(\.name)).filter { $0.hasPrefix(prefix) && $0 != prefix }.sorted().prefix(30))
+        var seen = Set<String>()
+        let ranked = symbols.map(\.name).sorted() + keywords.sorted()
+        return Array(ranked.filter { $0.hasPrefix(prefix) && $0 != prefix && seen.insert($0).inserted }.prefix(30))
     }
 }
