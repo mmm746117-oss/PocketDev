@@ -16,6 +16,7 @@ struct CodeEditor: UIViewRepresentable {
     var jump: EditorJump? = nil
     var indexDatabase: URL? = nil
     var relativePath = ""
+    var onCursor: (Int) -> Void = { _ in }
     private var grammar: TreeSitterLanguage? {
         switch language {
         case .python: return .python
@@ -128,7 +129,7 @@ struct CodeEditor: UIViewRepresentable {
                 if let textView { self?.schedule(textView) }
             }
         }
-        func textViewDidChangeSelection(_ textView: Runestone.TextView) { schedule(textView) }
+        func textViewDidChangeSelection(_ textView: Runestone.TextView) { parent.onCursor(textView.selectedRange.location); schedule(textView) }
         func textViewDidBeginEditing(_ textView: Runestone.TextView) { schedule(textView) }
         func textViewDidEndEditing(_ textView: Runestone.TextView) { task?.cancel(); candidates = []; clearRows(); accessory.isHidden = true }
         private func focused(_ view: UIView) -> Bool {
@@ -141,20 +142,22 @@ struct CodeEditor: UIViewRepresentable {
             guard focused(view), view.markedTextRange == nil, view.selectedRange.length == 0, parent.language != .plain else { return }
             let source = view.text
             let end = view.selectedRange.location
-            guard let token = CompletionPrefix.extract(source, cursor: end) else { return }
             let language = parent.language
+            guard let token = CompletionPrefix.extract(source, cursor: end) ?? (language == .python && LocalIntelligence.dotAtCursor(source, cursor: end) ? "" : nil) else { return }
             task = Task { @MainActor [weak self, weak view] in
                 try? await Task.sleep(nanoseconds: 150_000_000)
                 guard !Task.isCancelled else { return }
-                let local = await Task.detached(priority: .userInitiated) {
-                    CodeIntelligence.symbols(in: source, language: language)
+                let (local, intelligent) = await Task.detached(priority: .userInitiated) {
+                    (CodeIntelligence.symbols(in: source, language: language), LocalIntelligence.completion(source: source, cursor: end, prefix: token, language: language))
                 }.value
                 guard !Task.isCancelled, let owner = self else { return }
                 let external: [String]
-                if let database = owner.parent.indexDatabase {
+                if intelligent.override == nil, let database = owner.parent.indexDatabase {
                     external = await WorkspaceIndexService.shared.completions(database: database, prefix: token, language: language, excluding: owner.parent.relativePath)
                 } else { external = [] }
-                let matches = CodeIntelligence.completions(prefix: token, symbols: local, language: language, workspace: external)
+                let lexical = CodeIntelligence.completions(prefix: token, symbols: local, language: language, workspace: external)
+                var seen = Set<String>()
+                let matches = intelligent.override ?? (intelligent.preferred + lexical).filter { seen.insert($0).inserted }
                 guard !Task.isCancelled, let self, let view, self.focused(view), view.text == source, view.selectedRange == NSRange(location: end, length: 0), view.markedTextRange == nil else { return }
                 self.snapshot = source; self.cursor = end; self.prefix = token
                 self.candidates = Array(matches.prefix(6))
@@ -225,6 +228,7 @@ struct BasicCodeEditor: UIViewRepresentable {
     var language: CodeIntelligence.Language = .plain
     var indexDatabase: URL? = nil
     var relativePath = ""
+    var onCursor: (Int) -> Void = { _ in }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
@@ -277,20 +281,22 @@ struct BasicCodeEditor: UIViewRepresentable {
             guard view.isFirstResponder, view.markedTextRange == nil, view.selectedRange.length == 0, parent.language != .plain else { return }
             let source = view.text ?? ""
             let end = view.selectedRange.location
-            guard let token = CompletionPrefix.extract(source, cursor: end) else { return }
             let language = parent.language
+            guard let token = CompletionPrefix.extract(source, cursor: end) ?? (language == .python && LocalIntelligence.dotAtCursor(source, cursor: end) ? "" : nil) else { return }
             completionTask = Task { @MainActor [weak self, weak view] in
                 try? await Task.sleep(nanoseconds: 150_000_000)
                 guard !Task.isCancelled else { return }
-                let local = await Task.detached(priority: .userInitiated) {
-                    CodeIntelligence.symbols(in: source, language: language)
+                let (local, intelligent) = await Task.detached(priority: .userInitiated) {
+                    (CodeIntelligence.symbols(in: source, language: language), LocalIntelligence.completion(source: source, cursor: end, prefix: token, language: language))
                 }.value
                 guard !Task.isCancelled, let owner = self else { return }
                 let external: [String]
-                if let database = owner.parent.indexDatabase {
+                if intelligent.override == nil, let database = owner.parent.indexDatabase {
                     external = await WorkspaceIndexService.shared.completions(database: database, prefix: token, language: language, excluding: owner.parent.relativePath)
                 } else { external = [] }
-                let matches = CodeIntelligence.completions(prefix: token, symbols: local, language: language, workspace: external)
+                let lexical = CodeIntelligence.completions(prefix: token, symbols: local, language: language, workspace: external)
+                var seen = Set<String>()
+                let matches = intelligent.override ?? (intelligent.preferred + lexical).filter { seen.insert($0).inserted }
                 guard !Task.isCancelled, let self, let view, view.isFirstResponder, view.text == source, view.selectedRange == NSRange(location: end, length: 0), view.markedTextRange == nil else { return }
                 self.snapshot = source
                 self.cursor = end
@@ -311,7 +317,7 @@ struct BasicCodeEditor: UIViewRepresentable {
         }
         func textViewDidBeginEditing(_ textView: UITextView) { activeView = textView; schedule(textView) }
         func textViewDidEndEditing(_ textView: UITextView) { completionTask?.cancel(); clearSuggestions(); activeView = nil }
-        func textViewDidChangeSelection(_ textView: UITextView) { schedule(textView) }
+        func textViewDidChangeSelection(_ textView: UITextView) { parent.onCursor(textView.selectedRange.location); schedule(textView) }
         var lastJump: UUID?
         var parent: BasicCodeEditor
         init(_ parent: BasicCodeEditor) { self.parent = parent }

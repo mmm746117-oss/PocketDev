@@ -248,6 +248,15 @@ enum DiagnosticSuite {
             try require(changed.parsed == 1 && changed.removed == 1 && current.map(\.name) == ["updated"], "Update/deletion failed")
             return String(format: "2 files; cold %.1f ms, unchanged %.1f ms; reuse, ranking, persistence, exclusion and deletion passed. FTS5=%@, trigram=%@", coldMS, warmMS, cold.fts5 ? "yes" : "no", cold.trigram ? "yes" : "no")
         })
+        results.append(await check("Offline Python static intelligence") {
+            let sample = "items = []\ndef work(items: str):\n    items.up"
+            let completion = LocalIntelligence.completion(source:sample,cursor:sample.utf16.count,prefix:"up",language:.python)
+            try require(completion.override == ["upper"], "Scoped member completion failed")
+            let reference = "value = 1\r\n# value\r\nprint('value')\r\nprint(value)"
+            let result = LocalIntelligence.inspect(source:reference,cursor:reference.utf16.count-1,language:.python)
+            try require(result?.binding?.type == "int" && result?.references.map(\.line) == [1,4], "Static reference resolution failed")
+            return "Scoped annotation/literal completion, declaration and masked candidate references; no code executed."
+        })
         return results
     }
 }

@@ -17,6 +17,8 @@ struct WorkspaceView: View {
     @State private var showOutline = false
     @State private var showSearch = false
     @State private var showSymbols = false
+    @State private var showInspection = false
+    @State private var cursorOffset = 0
     @State private var indexRevision = UUID()
     @State private var indexStatus = "Index pending"
     private var indexDatabase: URL { WorkspaceIndex.cacheURL() }
@@ -69,6 +71,7 @@ struct WorkspaceView: View {
                             Toggle("Continue indentation", isOn: $smartIndent)
                             Toggle("Pair brackets", isOn: $pairBrackets)
                             Button("Code outline") { showOutline = true }.disabled(loaded != selected)
+                            Button("Inspect symbol") { showInspection = true }.disabled(loaded != selected || preview)
                             Button("Workspace symbols") { if save() { showSymbols = true } }
                         }
                         Button("Save") { _ = save() }.disabled(loaded != selected)
@@ -78,8 +81,8 @@ struct WorkspaceView: View {
                     }.padding()
                     if preview { WebPreview(file: selected, root: root) }
                     else if loaded == selected {
-                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected)).id(selected) }
-                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected)).id(selected) }
+                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 }).id(selected) }
+                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 }).id(selected) }
                     }
                 }
             } else { ContentUnavailableView("Select a file", systemImage: "doc.text") }
@@ -117,6 +120,11 @@ struct WorkspaceView: View {
                 editorJump = EditorJump(line: line)
             } }
         }
+        .sheet(isPresented: $showInspection) {
+            if let loaded { SymbolInspectionView(source: source, cursor: cursorOffset, file: loaded) { line in
+                preview = false; editorJump = EditorJump(line: line)
+            } }
+        }
         .sheet(isPresented: $showSymbols) {
             WorkspaceSymbolsView(database: indexDatabase, status: indexStatus) { declaration in
                 guard save() else { return }
@@ -146,6 +154,7 @@ struct WorkspaceView: View {
         }
         .onChange(of: selected) { old, new in
             editorJump = nil
+            cursorOffset = 0
             loaded = nil
             original = ""
             preview = false
