@@ -6,7 +6,6 @@ import http.server
 import json
 import os
 import pathlib
-import resource
 import selectors
 import shutil
 import signal
@@ -38,14 +37,6 @@ def validate(obj):
         raise ValueError("Invalid source")
     return lang, operation, source
 
-def limits():
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    resource.setrlimit(resource.RLIMIT_CPU, (20, 21))
-    resource.setrlimit(resource.RLIMIT_FSIZE, (32 * 1024 * 1024, 32 * 1024 * 1024))
-    resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
-    # A per-process limit, not a total memory or process-tree sandbox.
-    resource.setrlimit(resource.RLIMIT_AS, (4 * 1024**3, 4 * 1024**3))
-
 def kill_group(proc):
     try:
         os.killpg(proc.pid, signal.SIGKILL)
@@ -64,10 +55,16 @@ def execute(worker, tools, obj, timeout=DEADLINE):
         (cwd / LANGUAGES[lang][0]).write_bytes(source.encode("utf-8"))
         # Only an operator-selected PATH and toolchain paths. No gateway token or cloud credentials.
         env = {"PATH":os.defpath + ":/usr/local/bin", "HOME":tmp, "TMPDIR":tmp, "LANG":"C.UTF-8"}
-        proc = subprocess.Popen([str(worker), lang, operation, tmp, tool],
-                                cwd=tmp, env=env, stdin=subprocess.DEVNULL,
+        prlimit = shutil.which("prlimit", path=os.defpath)
+        if not prlimit:
+            raise OSError("Linux util-linux prlimit is required")
+        # Apply limits before exec without Python preexec_fn (unsafe with threads).
+        argv = [prlimit, "--core=0:0", "--cpu=20:21", "--fsize=33554432:33554432",
+                "--nofile=64:64", "--as=4294967296:4294967296", "--",
+                str(worker), lang, operation, tmp, tool]
+        proc = subprocess.Popen(argv, cwd=tmp, env=env, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                start_new_session=True, preexec_fn=limits)
+                                start_new_session=True)
         data = bytearray()
         status = None
         try:
@@ -182,6 +179,8 @@ def main():
     args=parser.parse_args()
     if os.geteuid()==0:
         parser.error("Do not run as root")
+    if not shutil.which("prlimit", path=os.defpath):
+        parser.error("Install util-linux prlimit")
     token=os.environ.pop("POCKETDEV_REMOTE_TOKEN","")
     tools={lang:os.path.abspath(path) for lang in args.enable
            if (path:=shutil.which(LANGUAGES[lang][1]))}

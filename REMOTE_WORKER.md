@@ -1,5 +1,5 @@
 # PocketDev private remote worker (Batch I)
-Linux or WSL host only. Requires Rust compiler, Python 3, OpenSSL-generated or provisioned TLS certificate trusted by iOS, and chosen C/C++/Rust/Python/Node toolchains. No mandatory cloud service. The Rust helper runs only fixed language operations; the Python stdlib TLS gateway supplies authentication and limits.
+Linux or WSL host only. Requires Rust compiler, Python 3, util-linux prlimit, OpenSSL-generated or provisioned TLS certificate trusted by iOS, and chosen C/C++/Rust/Python/Node toolchains. No mandatory cloud service. The Rust helper runs only fixed language operations; the Python stdlib TLS gateway supplies authentication and limits.
 
 **Trusted source only. This is arbitrary code execution with the host account's privileges, NOT a security sandbox.** Use an isolated disposable VM/low privilege dedicated account, without host shares, credentials or sensitive files, and firewall the service to a private LAN/VPN. Do not expose to the public Internet. A malicious program can evade per-process limits and process-group cleanup, access files and network available to its account. Never run as root. Windows-native support is not implemented.
 
