@@ -515,6 +515,18 @@ NSString *PDGitPush(NSURL *root, NSString *username, NSString *token, NSString *
             git_strarray refs = {&refspec, 1};
             rc = git_remote_push(remote, &refs, &options);
             if (!rc && context.rejected) { rc = -1; result = @"Remote rejected the push."; }
+            if (!rc) {
+                git_reference *upstream = NULL;
+                int tracking = git_branch_upstream(&upstream, head);
+                if (tracking == GIT_ENOTFOUND) {
+                    const char *branch = git_reference_shorthand(head);
+                    NSString *trackingName = [NSString stringWithFormat:@"origin/%s", branch];
+                    int configured = git_branch_set_upstream(head, trackingName.UTF8String);
+                    if (configured < 0) result = @"Push succeeded; upstream tracking could not be configured. Fetch origin before configuring tracking.";
+                    else result = @"Push succeeded; upstream tracking configured.";
+                } else if (tracking < 0) result = @"Push succeeded; upstream tracking could not be inspected.";
+                git_reference_free(upstream);
+            }
         }
     }
     if (!result) result = rc < 0 ? PDGitError(rc, status) : @"Pushed current branch to origin.";
