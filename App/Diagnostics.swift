@@ -206,6 +206,18 @@ enum DiagnosticSuite {
             try require(candidates.contains("print") && candidates.contains("process"), "Missing completion candidates")
             return "Language detection, declaration lines and prefix suggestions verified."
         })
+        results.append(await check("Workspace search and navigation") {
+            let file = try WorkspaceFiles.create(root: root, path: "search-fixture/example.py")
+            try Data("Needle\r\nother\r\nneedle\n".utf8).write(to: file)
+            let excluded = try WorkspaceFiles.create(root: root, path: "node_modules/search.txt")
+            try Data("needle".utf8).write(to: excluded)
+            let insensitive = try WorkspaceSearch.find(root: root, query: "needle")
+            try require(insensitive.matches.count == 2 && insensitive.matches.map(\.line) == [1, 3] && insensitive.matches.allSatisfy { $0.file == file }, "Incorrect matches or exclusion")
+            let sensitive = try WorkspaceSearch.find(root: root, query: "needle", caseSensitive: true)
+            try require(sensitive.matches.count == 1 && sensitive.matches.first?.line == 3, "Case-sensitive search failed")
+            try require(EditorJump.range(in: "Needle\r\nother\r\nneedle\n", line: 3)?.location == 15, "CRLF navigation failed")
+            return "Cross-file search, case matching, generated directory exclusion and CRLF line navigation verified."
+        })
         return results
     }
 }
