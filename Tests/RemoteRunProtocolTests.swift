@@ -1,6 +1,17 @@
 import XCTest
 @testable import PocketDev
 final class RemoteRunProtocolTests:XCTestCase {
+    func testProjectBundle()throws {
+        let files:[AgentContext.Snapshot]=[.init(path:"src/main.c",text:"int main(){}"),.init(path:"src/helper.h",text:"int answer(void);")]
+        let data=try RemoteRunProtocol.projectBody(language:.c,operation:.compile,entry:"src/main.c",files:files)
+        let obj=try XCTUnwrap(JSONSerialization.jsonObject(with:data) as? [String:Any])
+        XCTAssertEqual(obj["version"] as? Int,2)
+        XCTAssertEqual((obj["files"] as? [[String:String]])?.count,2)
+        for path in ["../bad.c","-flag.c","src/.hidden.c","token.c","src/main.C","src/main.c/a.c"] {
+            XCTAssertThrowsError(try RemoteRunProtocol.projectBody(language:.c,operation:.run,entry:"src/main.c",files:files+[.init(path:path,text:"")]))
+        }
+        XCTAssertThrowsError(try RemoteRunProtocol.projectBody(language:.c,operation:.run,entry:"missing.c",files:files))
+    }
     func testEndpointAndToken()throws {
         XCTAssertEqual(try RemoteRunProtocol.endpoint("https://localhost:8444/run").path,"/run")
         for bad in ["http://localhost/run","https://a:b@localhost/run","https://localhost/run?q=x","https://localhost/lsp"] {

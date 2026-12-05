@@ -6,6 +6,7 @@ import http.server
 import json
 import os
 import pathlib
+import re
 import selectors
 import shutil
 import signal
@@ -17,25 +18,73 @@ import time
 
 MAX_BODY = 524288
 MAX_SOURCE = 131072
+MAX_BUNDLE = 262144
+MAX_FILES = 16
+EXTENSIONS = {"c": {"c","h"}, "cpp": {"cpp","cc","cxx","c","h","hpp","hh","hxx"},
+              "rust": {"rs"}, "python": {"py"}, "javascript": {"js","cjs","mjs","json"}}
+ENTRY_EXT = {"c":{"c"},"cpp":{"cpp","cc","cxx"},"rust":{"rs"},"python":{"py"},"javascript":{"js","cjs","mjs"}}
 MAX_OUTPUT = 65536
 DEADLINE = 20
 LANGUAGES = {"c": ("main.c", "cc"), "cpp": ("main.cpp", "c++"),
              "rust": ("main.rs", "rustc"), "python": ("main.py", "python3"),
              "javascript": ("main.js", "node")}
 
+def safe_path(path, lang):
+    if not isinstance(path, str) or not 1 <= len(path) <= 240:
+        return False
+    parts = path.split("/")
+    if any(not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", p) for p in parts):
+        return False
+    if any(p.lower() in {"node_modules","vendor","build","dist","target","__pycache__","credentials","secrets"} for p in parts):
+        return False
+    leaf = parts[-1].lower()
+    if any(w in leaf for w in ("secret","credential","password","token")):
+        return False
+    return leaf.rsplit(".",1)[-1] in EXTENSIONS[lang] and "." in leaf
+
 def validate(obj):
-    if not isinstance(obj, dict) or set(obj) != {"version", "language", "operation", "source"}:
-        raise ValueError("Invalid request fields")
-    if type(obj["version"]) is not int or obj["version"] != 1:
-        raise ValueError("Unsupported version")
-    lang, operation, source = obj["language"], obj["operation"], obj["source"]
-    if not isinstance(lang, str) or lang not in LANGUAGES:
+    if not isinstance(obj, dict) or type(obj.get("version")) is not int:
+        raise ValueError("Invalid request")
+    version = obj["version"]
+    if version == 1 and set(obj) == {"version","language","operation","source"}:
+        lang = obj["language"]
+        if not isinstance(lang,str) or lang not in LANGUAGES:
+            raise ValueError("Unsupported language")
+        entry = LANGUAGES[lang][0]
+        rows = [{"path":entry,"text":obj["source"]}]
+    elif version == 2 and set(obj) == {"version","language","operation","entry","files"}:
+        lang, entry, rows = obj["language"], obj["entry"], obj["files"]
+    else:
+        raise ValueError("Unsupported version or fields")
+    operation = obj["operation"]
+    if not isinstance(lang,str) or lang not in LANGUAGES:
         raise ValueError("Unsupported language")
-    if operation not in ("compile", "run") or (operation == "compile" and lang in ("python", "javascript")):
+    if operation not in ("compile","run") or (operation == "compile" and lang in ("python","javascript")):
         raise ValueError("Unsupported operation")
-    if not isinstance(source, str) or "\x00" in source or len(source.encode("utf-8")) > MAX_SOURCE:
-        raise ValueError("Invalid source")
-    return lang, operation, source
+    if not safe_path(entry,lang) or entry.rsplit(".",1)[-1].lower() not in ENTRY_EXT[lang]:
+        raise ValueError("Invalid entry")
+    if not isinstance(rows,list) or not 1 <= len(rows) <= MAX_FILES:
+        raise ValueError("Invalid bundle size")
+    files, seen, size = {}, set(), 0
+    for row in rows:
+        if not isinstance(row,dict) or set(row) != {"path","text"}:
+            raise ValueError("Invalid file")
+        path,text = row["path"],row["text"]
+        if not safe_path(path,lang) or path.lower() in seen or not isinstance(text,str) or "\x00" in text:
+            raise ValueError("Invalid path or text")
+        # Reject file/directory collisions, case-insensitively.
+        low=path.lower()
+        if any(low.startswith(p+"/") or p.startswith(low+"/") for p in seen):
+            raise ValueError("Conflicting paths")
+        encoded=text.encode("utf-8")
+        size+=len(encoded)
+        if len(encoded)>MAX_SOURCE or size>MAX_BUNDLE:
+            raise ValueError("Source limit")
+        seen.add(low); files[path]=encoded
+    if entry not in files:
+        raise ValueError("Entry not supplied")
+    units = [p for p in sorted(files) if p != entry and p.rsplit(".",1)[-1].lower() in ({"c"} if lang=="c" else {"c","cpp","cc","cxx"})] if lang in ("c","cpp") else []
+    return lang, operation, entry, files, units
 
 def kill_group(proc):
     try:
@@ -45,14 +94,17 @@ def kill_group(proc):
     proc.wait(timeout=3)
 
 def execute(worker, tools, obj, timeout=DEADLINE):
-    lang, operation, source = validate(obj)
+    lang, operation, entry, files, units = validate(obj)
     tool = tools.get(lang)
     if not tool:
         return {"status":"unavailable","output":"Toolchain is not installed or enabled.", "milliseconds":0}
     start = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="pocketdev-job-") as tmp:
         cwd = pathlib.Path(tmp)
-        (cwd / LANGUAGES[lang][0]).write_bytes(source.encode("utf-8"))
+        for path,data in files.items():
+            target = cwd / path
+            target.parent.mkdir(parents=True,exist_ok=True)
+            target.write_bytes(data)
         # Only an operator-selected PATH and toolchain paths. No gateway token or cloud credentials.
         env = {"PATH":os.defpath + ":/usr/local/bin", "HOME":tmp, "TMPDIR":tmp, "LANG":"C.UTF-8"}
         prlimit = shutil.which("prlimit", path=os.defpath)
@@ -61,7 +113,7 @@ def execute(worker, tools, obj, timeout=DEADLINE):
         # Apply limits before exec without Python preexec_fn (unsafe with threads).
         argv = [prlimit, "--core=0:0", "--cpu=20:21", "--fsize=33554432:33554432",
                 "--nofile=64:64", "--as=4294967296:4294967296", "--",
-                str(worker), lang, operation, tmp, tool]
+                str(worker), lang, operation, tmp, tool, entry, *units]
         proc = subprocess.Popen(argv, cwd=tmp, env=env, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 start_new_session=True)

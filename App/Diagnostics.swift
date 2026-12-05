@@ -347,7 +347,11 @@ enum DiagnosticSuite {
             let invalid = (try? RemoteRunProtocol.endpoint("http://localhost/run")) == nil
             let wrongOperation = (try? RemoteRunProtocol.body(language:.python,operation:.compile,source:"pass")) == nil
             try require(!request.isEmpty && result.output == "fixture" && invalid && wrongOperation,"Remote protocol boundary failure")
-            return "Offline job payload, endpoint and response validation verified; no remote connection or source upload."
+            let files:[AgentContext.Snapshot]=[.init(path:"main.c",text:"int main(){}"),.init(path:"helper.h",text:"int answer(void);")]
+            let bundle=try RemoteRunProtocol.projectBody(language:.c,operation:.run,entry:"main.c",files:files)
+            let denied=(try? RemoteRunProtocol.projectBody(language:.c,operation:.run,entry:"main.c",files:files+[.init(path:"../bad.c",text:"")])) == nil
+            try require(!bundle.isEmpty && denied,"Remote bundle validation failed")
+            return "Offline single-file and bundle payload, path, endpoint and response checks verified; no remote connection or source upload."
         })
         return results
     }

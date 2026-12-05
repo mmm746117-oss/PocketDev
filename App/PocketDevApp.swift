@@ -142,7 +142,7 @@ struct WorkspaceView: View {
             } }
         }
         .sheet(isPresented:$showRemote) {
-            if let loaded { RemoteRunView(path:relativeName(loaded),source:source) }
+            if let loaded { RemoteRunView(path:relativeName(loaded),source:source,root:root,availablePaths:files.map{relativeName($0)}) }
         }
         .sheet(isPresented:$showAgent) {
             if let loaded {

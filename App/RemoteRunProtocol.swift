@@ -10,7 +10,7 @@ enum RemoteRunProtocol {
         static func detect(_ path:String)->Self? {
             switch (path as NSString).pathExtension.lowercased() {
             case "c":return .c;case "cpp","cc","cxx":return .cpp;case "rs":return .rust
-            case "py":return .python;case "js","cjs":return .javascript;default:return nil
+            case "py":return .python;case "js","cjs","mjs":return .javascript;default:return nil
             }
         }
     }
@@ -40,6 +40,41 @@ enum RemoteRunProtocol {
     static func body(language:Language,operation:Operation,source:String)throws->Data {
         guard source.utf8.count<=131072,!source.contains("\0"),operation == .run || language.canCompile else { throw Failure.source }
         let data=try JSONSerialization.data(withJSONObject:["version":1,"language":language.rawValue,"operation":operation.rawValue,"source":source])
+        guard data.count<=524288 else { throw Failure.source }
+        return data
+    }
+    static func validBundlePath(_ path:String,language:Language)->Bool {
+        guard AgentContext.validPath(path), path.utf8.count<=240 else { return false }
+        let parts = path.split(separator:"/",omittingEmptySubsequences:false)
+        guard parts.allSatisfy({ part in
+            guard let first=part.utf8.first, first != 45, first != 46 else { return false }
+            return part.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45,46,95].contains($0) }
+        }) else { return false }
+        let ext=(path as NSString).pathExtension.lowercased()
+        let allowed:Set<String>
+        switch language {
+        case .c: allowed=["c","h"]
+        case .cpp: allowed=["cpp","cc","cxx","c","h","hpp","hh","hxx"]
+        case .rust: allowed=["rs"]
+        case .python: allowed=["py"]
+        case .javascript: allowed=["js","cjs","mjs","json"]
+        }
+        return allowed.contains(ext)
+    }
+    static func projectBody(language:Language,operation:Operation,entry:String,files:[AgentContext.Snapshot]) throws -> Data {
+        guard Language.detect(entry)==language, operation == .run || language.canCompile,
+              (1...16).contains(files.count), files.contains(where:{$0.path == entry}) else { throw Failure.source }
+        var seen=Set<String>(),total=0
+        for file in files {
+            let lower=file.path.lowercased()
+            guard validBundlePath(file.path,language:language),!seen.contains(lower),
+                  !seen.contains(where:{lower.hasPrefix($0+"/") || $0.hasPrefix(lower+"/")}),
+                  !file.text.contains("\0"),file.text.utf8.count<=131072 else { throw Failure.source }
+            seen.insert(lower);total+=file.text.utf8.count
+            guard total<=262144 else { throw Failure.source }
+        }
+        let rows=files.map { ["path":$0.path,"text":$0.text] }
+        let data=try JSONSerialization.data(withJSONObject:["version":2,"language":language.rawValue,"operation":operation.rawValue,"entry":entry,"files":rows])
         guard data.count<=524288 else { throw Failure.source }
         return data
     }

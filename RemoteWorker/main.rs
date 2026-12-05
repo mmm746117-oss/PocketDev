@@ -1,30 +1,45 @@
-//! Fixed single-file job executor. Run only through the bounded TLS gateway.
-//! No shell, arbitrary flags, inherited secrets, or persistent workspace.
+//! Fixed source-bundle executor. Only invoke through the trusted private gateway.
 use std::{env, io, path::{Path,PathBuf}, process::{Command,ExitCode,Stdio}};
 
-fn step(tool: &Path, args: &[&str], cwd: &Path) -> io::Result<bool> {
-    let status = Command::new(tool).args(args).current_dir(cwd)
+fn step(tool: &Path, args: &[String], cwd: &Path) -> io::Result<bool> {
+    Ok(Command::new(tool).args(args).current_dir(cwd)
         .stdin(Stdio::null()).stdout(Stdio::inherit()).stderr(Stdio::inherit())
-        .status()?;
-    Ok(status.success())
+        .status()?.success())
+}
+fn strings(args: &[&str]) -> Vec<String> { args.iter().map(|s|s.to_string()).collect() }
+fn safe_path(path:&str)->bool {
+    !path.is_empty() && path.len()<=240 && path.split('/').all(|s| !s.is_empty() &&
+        !s.starts_with('.') && !s.starts_with('-') &&
+        s.bytes().all(|b|b.is_ascii_alphanumeric() || b"._-".contains(&b)))
 }
 fn job() -> Result<bool,String> {
-    let args:Vec<_> = env::args_os().skip(1).collect();
-    if args.len()!=4 { return Err("Expected language, operation, directory, absolute tool".into()); }
-    let language=args[0].to_str().ok_or("Language")?;
-    let mode=args[1].to_str().ok_or("Operation")?;
-    let cwd=PathBuf::from(&args[2]);
-    let tool=PathBuf::from(&args[3]);
-    if !cwd.is_absolute() || !tool.is_absolute() { return Err("Absolute paths required".into()); }
-    let compile_args:Vec<&str> = match language {
-        "c" => vec!["-std=c17","-O1","main.c","-o","program"],
-        "cpp" => vec!["-std=c++17","-O1","main.cpp","-o","program"],
-        "rust" => vec!["--edition=2021","-C","opt-level=1","main.rs","-o","program"],
-        "python" if mode=="run" => return step(&tool,&["-I","-B","main.py"],&cwd).map_err(|e|e.to_string()),
-        "javascript" if mode=="run" => return step(&tool,&["main.js"],&cwd).map_err(|e|e.to_string()),
+    let args:Vec<String> = env::args().skip(1).collect();
+    if !(5..=21).contains(&args.len()) { return Err("Expected language, operation, directory, tool, entry and optional units".into()); }
+    let (language,mode)=(&args[0][..],&args[1][..]);
+    let cwd=PathBuf::from(&args[2]); let tool=PathBuf::from(&args[3]);
+    let entry=&args[4];
+    if !cwd.is_absolute() || !tool.is_absolute() || !safe_path(entry) ||
+       args[5..].iter().any(|s|!safe_path(s)) { return Err("Invalid paths".into()); }
+    if mode!="compile" && mode!="run" { return Err("Unsupported mode".into()); }
+    let entry_arg=format!("./{entry}");
+    let mut compile_args=match language {
+        "c" => strings(&["-std=c17","-O1","-I."]),
+        "cpp" => strings(&["-std=c++17","-O1","-I."]),
+        "rust" => strings(&["--edition=2021","-C","opt-level=1"]),
+        "python" if mode=="run" => {
+            // Isolated interpreter plus the explicitly uploaded entry directory for local imports.
+            let mut a=strings(&["-I","-B","-c","import os,runpy,sys; p=sys.argv[1]; sys.argv=[p]; sys.path.insert(0,os.path.dirname(os.path.abspath(p))); runpy.run_path(p,run_name='__main__')"]);
+            a.push(entry_arg);
+            return step(&tool,&a,&cwd).map_err(|e|e.to_string());
+        }
+        "javascript" if mode=="run" => return step(&tool,&[entry_arg],&cwd).map_err(|e|e.to_string()),
         _ => return Err("Unsupported operation".into())
     };
-    if mode!="compile" && mode!="run" { return Err("Unsupported mode".into()); }
+    compile_args.push(entry_arg);
+    if language=="c" || language=="cpp" {
+        compile_args.extend(args[5..].iter().map(|s|format!("./{s}")));
+    }
+    compile_args.extend(strings(&["-o","program"]));
     eprintln!("[compile]");
     if !step(&tool,&compile_args,&cwd).map_err(|e|e.to_string())? { return Ok(false); }
     if mode=="compile" { return Ok(true); }
