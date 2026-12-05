@@ -330,3 +330,26 @@ NSString *PDGitUnstageAll(NSURL *root, int *status) {
     git_object_free(tree); git_index_free(index); git_repository_free(repo); git_libgit2_shutdown();
     return result;
 }
+
+NSString *PDGitRemoteProbe(NSString *url, int *status) {
+    *status = -1;
+    NSURLComponents *parts = [NSURLComponents componentsWithString:url];
+    if (![parts.scheme.lowercaseString isEqualToString:@"https"] || !parts.host.length ||
+        parts.user || parts.password || parts.query || parts.fragment) return @"Use a plain HTTPS repository URL without credentials.";
+    int rc = git_libgit2_init();
+    if (rc < 0) return PDGitError(rc, status);
+    git_remote *remote = NULL;
+    rc = git_remote_create_detached(&remote, url.UTF8String);
+    git_remote_callbacks callbacks = GIT_REMOTE_CALLBACKS_INIT;
+    git_proxy_options proxy = GIT_PROXY_OPTIONS_INIT;
+    if (!rc) rc = git_remote_connect(remote, GIT_DIRECTION_FETCH, &callbacks, &proxy, NULL);
+    const git_remote_head **heads = NULL;
+    size_t count = 0;
+    if (!rc) rc = git_remote_ls(&heads, &count, remote);
+    NSString *result = rc < 0 ? PDGitError(rc, status) : [NSString stringWithFormat:@"HTTPS connection verified; %zu advertised refs.", count];
+    *status = rc;
+    if (remote) git_remote_disconnect(remote);
+    git_remote_free(remote);
+    git_libgit2_shutdown();
+    return result;
+}
