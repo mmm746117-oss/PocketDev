@@ -47,12 +47,12 @@ enum DiagnosticSuite {
         guard clone.outcome == "PASS" else { return [clone] }
         let child = GitService(root: root.appendingPathComponent("sample"))
         let fetch = await check("HTTPS fetch") {
-            let result = await child.run(.fetch("", ""))
+            let result = await child.run(.fetch("", "", url))
             try require(result.status == 0, result.output)
             return result.output
         }
         let pull = await check("Clean upstream pull") {
-            let result = await child.run(.pull("", ""))
+            let result = await child.run(.pull("", "", url))
             try require(result.status == 0, result.output)
             return result.output
         }
