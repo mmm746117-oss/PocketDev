@@ -266,6 +266,13 @@ enum DiagnosticSuite {
             try require(head.isEmpty && tail.count == 1 && tail.first?["result"] as? String == "🐈" && position.line == 1 && position.character == 0, "Framing or UTF-16 conversion failed")
             return "Fragmented LSP JSON-RPC frame and CRLF/UTF-16 coordinates verified; no language server connected."
         })
+        results.append(await check("Live intelligence request safety") {
+            let denied = (try? LSPBridgeRequest.endpoint("http://example.invalid/lsp")) == nil
+            let traversal = (try? LSPBridgeRequest.body(path:"../secret.py",source:"x",cursor:1,language:.python,method:.hover)) == nil
+            let items:[[String:Any]] = [["label":"print"],["label":"process","command":["command":"run"]],["label":"project","insertTextFormat":2]]
+            try require(denied && traversal && LSPBridgeRequest.insertionCandidates(items,prefix:"pr") == ["print"], "Unsafe bridge request or completion accepted")
+            return "HTTPS-only endpoint, traversal rejection and plain-identifier insertion verified. No network request or source upload."
+        })
         return results
     }
 }

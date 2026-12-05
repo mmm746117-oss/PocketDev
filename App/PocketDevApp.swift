@@ -18,6 +18,7 @@ struct WorkspaceView: View {
     @State private var showSearch = false
     @State private var showSymbols = false
     @State private var showInspection = false
+    @State private var showLiveIntelligence = false
     @State private var cursorOffset = 0
     @State private var indexRevision = UUID()
     @State private var indexStatus = "Index pending"
@@ -72,6 +73,7 @@ struct WorkspaceView: View {
                             Toggle("Pair brackets", isOn: $pairBrackets)
                             Button("Code outline") { showOutline = true }.disabled(loaded != selected)
                             Button("Inspect symbol") { showInspection = true }.disabled(loaded != selected || preview)
+                            Button("Live language intelligence…") { showLiveIntelligence = true }.disabled(loaded != selected || preview)
                             Button("Workspace symbols") { if save() { showSymbols = true } }
                         }
                         Button("Save") { _ = save() }.disabled(loaded != selected)
@@ -119,6 +121,22 @@ struct WorkspaceView: View {
                 preview = false
                 editorJump = EditorJump(line: line)
             } }
+        }
+        .sheet(isPresented: $showLiveIntelligence) {
+            if let loaded {
+                let snapshot = source, offset = cursorOffset
+                LiveIntelligenceView(source:snapshot,cursor:offset,path:relativeName(loaded),language:.detect(loaded)) { candidate in
+                    guard self.loaded == loaded, source == snapshot, cursorOffset == offset else {
+                        error = "The editor changed; completion was not applied."; return
+                    }
+                    let prefix = CompletionPrefix.extract(snapshot,cursor:offset) ?? ""
+                    guard candidate.hasPrefix(prefix), candidate != prefix,
+                          let index = String.Index(utf16Offset:offset,in:snapshot).samePosition(in:snapshot) else { return }
+                    let suffix = String(candidate.dropFirst(prefix.count))
+                    source.insert(contentsOf:suffix,at:index)
+                    editorJump = EditorJump(line:1,offset:offset + suffix.utf16.count)
+                }
+            }
         }
         .sheet(isPresented: $showInspection) {
             if let loaded { SymbolInspectionView(source: source, cursor: cursorOffset, file: loaded) { line in

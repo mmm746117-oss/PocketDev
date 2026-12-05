@@ -69,7 +69,7 @@ struct CodeEditor: UIViewRepresentable {
         if view.text != text { view.text = text }
         if let jump, context.coordinator.lastJump != jump.id {
             context.coordinator.lastJump = jump.id
-            if let range = EditorJump.range(in: text, line: jump.line) {
+            if let range = jump.range(in: text) {
                 view.selectedRange = range
                 view.scrollRangeToVisible(range)
             }
@@ -252,7 +252,7 @@ struct BasicCodeEditor: UIViewRepresentable {
         if view.text != text { view.text = text }
         if let jump, context.coordinator.lastJump != jump.id {
             context.coordinator.lastJump = jump.id
-            if let range = EditorJump.range(in: text, line: jump.line) {
+            if let range = jump.range(in: text) {
                 view.selectedRange = range
                 view.scrollRangeToVisible(range)
             }
@@ -345,6 +345,11 @@ struct BasicCodeEditor: UIViewRepresentable {
 struct EditorJump {
     let id = UUID()
     let line: Int
+    var offset: Int? = nil
+    func range(in text: String) -> NSRange? {
+        if let offset { return offset >= 0 && offset <= text.utf16.count ? NSRange(location:offset,length:0) : nil }
+        return Self.range(in:text,line:line)
+    }
     static func range(in text: String, line: Int) -> NSRange? {
         guard line > 0 else { return nil }
         let source = text as NSString
