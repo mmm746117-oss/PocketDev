@@ -522,3 +522,38 @@ NSString *PDGitPush(NSURL *root, NSString *username, NSString *token, NSString *
     git_reference_free(head); git_remote_free(remote); git_repository_free(repo); git_libgit2_shutdown();
     return result;
 }
+
+NSString *PDGitOrigin(NSURL *root, int *status) {
+    int rc = git_libgit2_init();
+    if (rc < 0) return PDGitError(rc, status);
+    git_repository *repo = NULL;
+    git_remote *remote = NULL;
+    rc = PDGitOpen(&repo, root);
+    if (!rc) rc = git_remote_lookup(&remote, repo, "origin");
+    NSString *result = nil;
+    if (!rc) {
+        const char *url = git_remote_url(remote);
+        const char *push = git_remote_pushurl(remote) ?: url;
+        if (url && push && PDHTTPSURL([NSString stringWithUTF8String:url]) && PDHTTPSURL([NSString stringWithUTF8String:push]))
+            result = [NSString stringWithFormat:@"Fetch: %s\nPush: %s", url, push];
+        else { rc = -1; result = @"Origin contains an unsupported URL; details hidden."; }
+    }
+    if (!result) result = rc < 0 ? @"No readable origin configured." : @"Origin unavailable.";
+    *status = rc;
+    git_remote_free(remote); git_repository_free(repo); git_libgit2_shutdown();
+    return result;
+}
+NSString *PDGitAddOrigin(NSURL *root, NSString *url, int *status) {
+    *status = -1;
+    if (!PDHTTPSURL(url)) return @"Plain HTTPS URL required.";
+    int rc = git_libgit2_init();
+    if (rc < 0) return PDGitError(rc, status);
+    git_repository *repo = NULL;
+    git_remote *remote = NULL;
+    rc = PDGitOpen(&repo, root);
+    if (!rc) rc = git_remote_create(&remote, repo, "origin", url.UTF8String);
+    NSString *result = rc < 0 ? PDGitError(rc, status) : @"Origin added. Existing remotes are never replaced.";
+    *status = rc;
+    git_remote_free(remote); git_repository_free(repo); git_libgit2_shutdown();
+    return result;
+}
