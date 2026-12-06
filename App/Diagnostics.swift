@@ -440,6 +440,18 @@ enum DiagnosticSuite {
             try require(complete.text=="hello" && (try? interrupted.finish())==nil,"Streaming completion guard failure")
             return "Final answer requires stop and DONE; incomplete streams cannot become proposals."
         })
+        results.append(await check("AI provider model discovery request") {
+            let catalog = try await AgentModelCatalog.load(provider: .compatible,
+                endpoint: "https://provider.example/tenant/v1/chat/completions", key: "fixture-key") { request in
+                try require(request.url?.absoluteString == "https://provider.example/tenant/v1/models" &&
+                    request.httpMethod == "GET" && request.httpBody == nil &&
+                    request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-key",
+                    "Model metadata request had unexpected destination, method or headers")
+                return Data(#"{"data":[{"id":"org/coder"},{"id":"org/coder"},{"id":"invalid model"}]}"#.utf8)
+            }
+            try require(catalog.models == ["org/coder"] && !catalog.limited, "Model catalog parsing mismatch")
+            return "Model metadata request and response verified using an offline fixture."
+        })
         return results
     }
 }

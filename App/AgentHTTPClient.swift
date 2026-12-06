@@ -6,38 +6,37 @@ final class AgentHTTPClient: NSObject, URLSessionTaskDelegate, @unchecked Sendab
         completionHandler(nil)
     }
     func send(_ payload:AgentProtocol.Payload) async throws -> Data {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 90
-        config.timeoutIntervalForResource = 180
-        config.httpShouldSetCookies = false
-        config.urlCache = nil
-        config.urlCredentialStorage = nil
-        let session = URLSession(configuration:config,delegate:self,delegateQueue:nil)
+        var request = URLRequest(url: payload.url)
+        request.httpMethod = "POST"
+        request.httpBody = payload.body
+        for (name, value) in payload.headers { request.setValue(value, forHTTPHeaderField: name) }
+        return try await read(request, limit: 512 * 1024)
+    }
+
+    func modelCatalog(provider: AgentProtocol.Provider, endpoint: String, key: String) async throws -> AgentModelCatalog.Result {
+        try await AgentModelCatalog.load(provider: provider, endpoint: endpoint, key: key) { request in
+            try await self.read(request, limit: AgentModelCatalog.byteLimit, timeout: 12)
+        }
+    }
+
+    private func read(_ request: URLRequest, limit: Int, timeout: TimeInterval = 90) async throws -> Data {
+        let session = makeSession(timeout: timeout)
         defer { session.invalidateAndCancel() }
-        var request = URLRequest(url:payload.url)
-        request.httpMethod = "POST"; request.httpBody = payload.body
-        for (k,v) in payload.headers { request.setValue(v,forHTTPHeaderField:k) }
         let (bytes,response) = try await session.bytes(for:request)
         guard let http = response as? HTTPURLResponse else { throw AgentProtocol.Failure.response }
         guard http.statusCode == 200 else { throw HTTPFailure(status:http.statusCode) }
-        guard http.expectedContentLength <= 524288 else { throw AgentProtocol.Failure.limit }
+        guard http.expectedContentLength <= Int64(limit) else { throw AgentProtocol.Failure.limit }
         var data = Data()
         for try await byte in bytes {
             try Task.checkCancellation()
-            guard data.count < 524288 else { throw AgentProtocol.Failure.limit }
+            guard data.count < limit else { throw AgentProtocol.Failure.limit }
             data.append(byte)
         }
         return data
     }
     /// No automatic retry: retries can duplicate provider cost.
     func stream(_ payload:AgentProtocol.Payload,onUpdate:@MainActor @Sendable (String)->Void) async throws -> AgentStream.Result {
-        let config=URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest=90
-        config.timeoutIntervalForResource=180
-        config.httpShouldSetCookies=false
-        config.urlCache=nil
-        config.urlCredentialStorage=nil
-        let session=URLSession(configuration:config,delegate:self,delegateQueue:nil)
+        let session = makeSession(timeout: 90)
         defer{session.invalidateAndCancel()}
         var request=URLRequest(url:payload.url)
         request.httpMethod="POST";request.httpBody=payload.body
@@ -67,6 +66,16 @@ final class AgentHTTPClient: NSObject, URLSessionTaskDelegate, @unchecked Sendab
         await onUpdate(result.text)
         return result
     }
+    private func makeSession(timeout: TimeInterval) -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = timeout * 2
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
+        configuration.urlCredentialStorage = nil
+        return URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+    }
+
     struct HTTPFailure: LocalizedError {
         let status:Int
         var errorDescription:String? { "Provider HTTP \(status). Check model, API key, quota and endpoint." }

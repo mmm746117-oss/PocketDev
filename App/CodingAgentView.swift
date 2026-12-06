@@ -60,6 +60,7 @@ struct CodingAgentView: View {
                     if !keyStatus.isEmpty { Text(keyStatus).font(.caption).foregroundStyle(.secondary) }
                     TextField("Model identifier",text:$model).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .onChange(of:model) { _,_ in consent = false }
+                        AgentModelPicker(provider: $provider, endpoint: $endpoint, key: $key, model: $model)
                     Stepper("Maximum output tokens: \(maxTokens)",value:$maxTokens,in:256...32768,step:1024)
                         .onChange(of:maxTokens) { _,_ in consent = false }
                     Text("API requests may incur charges or consume provider quota. Keys are session-only unless you explicitly save them in the device Keychain for this endpoint. ChatGPT subscriptions do not supply API credits.").font(.caption).foregroundStyle(.secondary)

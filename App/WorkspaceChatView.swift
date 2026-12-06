@@ -154,6 +154,7 @@ struct WorkspaceChatView:View {
                     TextField("HTTPS endpoint",text:$endpoint).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(provider != .compatible).onChange(of:endpoint){_,_ in key="";syncScope()}
                     SecureField("API key",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled().onChange(of:key){_,_ in consent=false}
                     TextField("Model identifier",text:$model).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    AgentModelPicker(provider: $provider, endpoint: $endpoint, key: $key, model: $model)
                     if provider == .compatible {
                         Toggle("Stream responses",isOn:$streaming)
                         Text("Compatible Chat Completions endpoints only. Disable streaming for models without SSE support.").font(.caption)

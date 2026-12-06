@@ -34,6 +34,7 @@ struct ProjectAgentView:View {
                     Picker("Provider",selection:$provider){ForEach(AgentProtocol.Provider.allCases,id:\.self){Text($0.rawValue).tag($0)}}
                     TextField("HTTPS endpoint",text:$endpoint).autocorrectionDisabled().textInputAutocapitalization(.never).disabled(provider != .compatible)
                     TextField("Model",text:$model).autocorrectionDisabled().textInputAutocapitalization(.never)
+                    AgentModelPicker(provider: $provider, endpoint: $endpoint, key: $key, model: $model)
                     SecureField("API key",text:$key).autocorrectionDisabled().textInputAutocapitalization(.never)
                     Button("Load saved key"){
                         do{key=try AgentKeychain.load(provider:provider,endpoint:endpoint) ?? "";status=key.isEmpty ? "No saved key.":"Key loaded."}catch{status=error.localizedDescription}
@@ -83,13 +84,14 @@ struct ProjectAgentView:View {
             .onChange(of:model){_,_ in invalidate()}
             .onChange(of:key){_,_ in invalidate()}
             .onChange(of:tokens){_,_ in invalidate()}
+            .onChange(of:streaming){_,_ in invalidate()}
             .onChange(of:prompt){_,_ in invalidate()}
             .onChange(of:newPaths){_,_ in invalidate()}
             .onChange(of:files){_,_ in invalidate()}
             .onDisappear{task?.cancel();key=""}
         }
     }
-    private func invalidate(){authorized=false;plan=nil;selected=[]}
+    private func invalidate(){task?.cancel();authorized=false;plan=nil;selected=[]}
     private func run(){
         guard authorized,!busy,!applying else{return}
         let base=root,refs=files,create=requestedPaths,q=prompt,p=provider,url=endpoint,k=key,m=model,t=tokens,useStream=streaming && provider == .compatible
@@ -104,6 +106,8 @@ struct ProjectAgentView:View {
                 if useStream{response=try await AgentHTTPClient().stream(payload,onUpdate:{received=$0.utf8.count}).text}
                 else{response=try AgentProtocol.text(provider:p,data:try await AgentHTTPClient().send(payload))}
                 try Task.checkCancellation()
+                guard provider==p,endpoint==url,model==m,key==k,tokens==t,
+                      useStream==(streaming && p == .compatible) else{throw CancellationError()}
                 let result=try AgentProjectPlan.parse(response,existing:refs,create:create)
                 captured=refs;destinations=create;plan=result
             }catch{status=Task.isCancelled ? "Cancelled.":error.localizedDescription}

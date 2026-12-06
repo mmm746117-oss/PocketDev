@@ -39,30 +39,49 @@ enum AgentProtocol {
         let explanation: String
         let replacement: String
     }
+    static func validModel(_ model: String, for provider: Provider) -> Bool {
+        guard (1...128).contains(model.utf8.count) else { return false }
+        return model.utf8.allSatisfy { byte in
+            (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte) ||
+                [45, 46, 95].contains(byte) || (provider != .gemini && [47, 58].contains(byte))
+        }
+    }
+
+    static func validKey(_ key: String) -> Bool {
+        (8...512).contains(key.utf8.count) && key.utf8.allSatisfy { (33...126).contains($0) }
+    }
+
     static func endpoint(provider:Provider,input:String,model:String) throws -> URL {
-        guard !model.isEmpty, model.utf8.count <= 128,
-              model.utf8.allSatisfy({(48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45,46,95,47,58].contains($0)}) else { throw Failure.model }
-        guard let c = URLComponents(string:input.trimmingCharacters(in:.whitespacesAndNewlines)),
-              c.scheme?.lowercased() == "https", let host = c.host, !host.isEmpty,
-              c.user == nil, c.password == nil, c.query == nil, c.fragment == nil else { throw Failure.endpoint }
+        guard validModel(model, for: provider) else { throw Failure.model }
+        let c = try endpointComponents(input)
+        let host = c.host?.lowercased()
         switch provider {
         case .compatible:
             guard c.path.hasSuffix("/chat/completions"), let url = c.url else { throw Failure.endpoint }
             return url
         case .anthropic:
-            guard host.lowercased() == "api.anthropic.com", c.port == nil, c.path == "/v1/messages", let url = c.url else { throw Failure.endpoint }
+            guard host == "api.anthropic.com", c.port == nil, c.path == "/v1/messages", let url = c.url else { throw Failure.endpoint }
             return url
         case .gemini:
-            guard host.lowercased() == "generativelanguage.googleapis.com", c.port == nil,
-                  c.path == "/v1beta/models/", model.utf8.allSatisfy({$0 != 47 && $0 != 58}),
+            guard host == "generativelanguage.googleapis.com", c.port == nil,
+                  c.path == "/v1beta/models/",
                   let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent") else { throw Failure.endpoint }
             return url
         }
     }
+    private static func endpointComponents(_ input: String) throws -> URLComponents {
+        guard let components = URLComponents(string: input.trimmingCharacters(in: .whitespacesAndNewlines)),
+              components.scheme?.lowercased() == "https", let host = components.host, !host.isEmpty,
+              components.user == nil, components.password == nil, components.query == nil, components.fragment == nil else {
+            throw Failure.endpoint
+        }
+        return components
+    }
+
     static func payload(provider:Provider,endpoint input:String,key:String,model:String,mode:Mode,
                         prompt:String,path:String,source:String?,maxTokens:Int, contextFiles:[AgentContext.Snapshot] = [], history:[AgentContext.Turn] = [], diagnosticSummary:String? = nil, stream:Bool = false, projectCreatePaths:[String]? = nil, completionContext:AgentCompletion.Context? = nil, taskPlan:Bool = false, taskPython:Bool = false) throws -> Payload {
         guard !stream || provider == .compatible else { throw Failure.response }
-        guard (8...512).contains(key.utf8.count), key.utf8.allSatisfy({(33...126).contains($0)}) else { throw Failure.credential }
+        guard validKey(key) else { throw Failure.credential }
         guard (256...32768).contains(maxTokens), !prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
               prompt.utf8.count <= 16384, path.utf8.count <= 1024, (source?.utf8.count ?? 0) <= 65536 else { throw Failure.limit }
         guard mode == .explain || source != nil else { throw Failure.proposal }
