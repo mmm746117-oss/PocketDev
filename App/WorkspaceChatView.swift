@@ -2,6 +2,8 @@ import SwiftUI
 
 /// Docked chat: no autonomous actions; an exact snapshot is captured only at send.
 struct WorkspaceChatView:View {
+    let projectName:String
+    @Binding var session:AgentChatArchive.Session
     let root:URL
     let availablePaths:[String]
     let path:String?
@@ -20,7 +22,14 @@ struct WorkspaceChatView:View {
     @State private var showAttachments=false
     @State private var key=""
     @State private var prompt=""
-    @State private var turns:[AgentContext.Turn]=[]
+    @State private var deleteArchive=false
+    @State private var confirmSaveArchive=false
+    @State private var confirmRestoreArchive=false
+    private var scope:AgentChatArchive.Scope{.init(provider:provider.rawValue,endpoint:endpoint,model:model)}
+    private var turns:[AgentContext.Turn]{
+        get{session.scope==scope ? session.turns:[]}
+        nonmutating set{session=AgentChatArchive.Session(scope:scope,turns:newValue)}
+    }
     @State private var includeHistory=false
     @State private var includeFile=false
     @State private var edit=false
@@ -42,6 +51,9 @@ struct WorkspaceChatView:View {
                 Button{settings=true}label:{Image(systemName:"gearshape").accessibilityLabel("AI settings")}.disabled(busy)
                 Menu {
                     Button("Advanced multi-file agent"){advanced()}.disabled(busy)
+                    Button("Save conversation locally"){confirmSaveArchive=true}.disabled(busy || turns.isEmpty)
+                    Button("Restore saved conversation"){confirmRestoreArchive=true}.disabled(busy)
+                    Button("Delete saved conversation",role:.destructive){deleteArchive=true}.disabled(busy)
                     Button("Clear conversation",role:.destructive){turns=[];proposal=nil;captured=nil;partial="";usage=nil;status="";consent=false}.disabled(busy)
                 }label:{Image(systemName:"ellipsis.circle")}
                 Button(action:close){Image(systemName:"xmark").accessibilityLabel("Close AI chat")}
@@ -103,7 +115,24 @@ struct WorkspaceChatView:View {
             if busy {Button("Cancel request",role:.cancel){task?.cancel()}.padding(6)}
         }
         .onChange(of:prompt){_,_ in consent=false}
-        .onChange(of:model){_,_ in consent=false;turns=[];proposal=nil;captured=nil}
+        .onAppear{syncScope()}
+        .onChange(of:scope){old,next in
+            task?.cancel()
+            if old.provider != next.provider || old.endpoint != next.endpoint {key=""}
+            syncScope()
+        }
+        .confirmationDialog("Save this conversation locally?",isPresented:$confirmSaveArchive,titleVisibility:.visible){
+            Button("Save transcript"){archive(0)}
+            Button("Cancel",role:.cancel){}
+        }message:{Text("Replaces this project's previous saved transcript. Includes completed questions and answers, which may contain code or sensitive information. API credentials, attachments and edit approvals are not separately saved.")}
+        .confirmationDialog("Restore saved conversation?",isPresented:$confirmRestoreArchive,titleVisibility:.visible){
+            Button("Restore transcript"){archive(1)}
+            Button("Cancel",role:.cancel){}
+        }message:{Text("Replaces the current conversation only if the saved provider, endpoint and model match.")}
+        .confirmationDialog("Delete this project's saved conversation?",isPresented:$deleteArchive,titleVisibility:.visible){
+            Button("Delete local transcript",role:.destructive){archive(2)}
+            Button("Cancel",role:.cancel){}
+        }
         .onChange(of:tokens){_,_ in consent=false}
         .onChange(of:streaming){_,_ in consent=false}
         .onChange(of:attachments){_,_ in consent=false}
@@ -120,9 +149,9 @@ struct WorkspaceChatView:View {
         .sheet(isPresented:$settings){
             NavigationStack {
                 Form {
-                    Button("NVIDIA Build preset"){provider = .compatible;endpoint="https://integrate.api.nvidia.com/v1/chat/completions";model="";key="";turns=[];proposal=nil;captured=nil;consent=false}
-                    Picker("Provider",selection:$provider){ForEach(AgentProtocol.Provider.allCases,id:\.self){Text($0.rawValue).tag($0)}}.onChange(of:provider){_,v in endpoint=v.defaultEndpoint;key="";turns=[];proposal=nil;captured=nil;consent=false}
-                    TextField("HTTPS endpoint",text:$endpoint).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(provider != .compatible).onChange(of:endpoint){_,_ in key="";turns=[];proposal=nil;captured=nil;consent=false}
+                    Button("NVIDIA Build preset"){provider = .compatible;endpoint="https://integrate.api.nvidia.com/v1/chat/completions";model="";key="";syncScope()}
+                    Picker("Provider",selection:$provider){ForEach(AgentProtocol.Provider.allCases,id:\.self){Text($0.rawValue).tag($0)}}.onChange(of:provider){_,v in endpoint=v.defaultEndpoint;key="";syncScope()}
+                    TextField("HTTPS endpoint",text:$endpoint).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(provider != .compatible).onChange(of:endpoint){_,_ in key="";syncScope()}
                     SecureField("API key",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled().onChange(of:key){_,_ in consent=false}
                     TextField("Model identifier",text:$model).textInputAutocapitalization(.never).autocorrectionDisabled()
                     if provider == .compatible {
@@ -134,10 +163,34 @@ struct WorkspaceChatView:View {
                     Button("Save key to Keychain"){credential(1)}.disabled(key.isEmpty)
                     Button("Forget saved key",role:.destructive){credential(2)}
                     Text(status).font(.caption)
-                    Text("Keys are session-only unless saved explicitly. No automatic source upload. Provider quotas and supported token limits vary.").font(.caption)
+                    Text("Keys are session-only unless saved explicitly. Completed chat turns survive panel changes during this project session. Save or restore a local transcript from the chat menu. No automatic source upload. Provider quotas and token limits vary.").font(.caption)
                 }.navigationTitle("AI configuration").toolbar{Button("Done"){consent=false;settings=false}}
             }.interactiveDismissDisabled(false)
         }
+    }
+    private func syncScope(){
+        if session.scope != scope{
+            session.select(scope)
+            proposal=nil;captured=nil;reviewed=false;usage=nil;partial="";consent=false
+        }
+    }
+    private func archive(_ action:Int){
+        guard !busy else{return}
+        do{
+            let url=try AgentChatArchive.location(project:projectName)
+            if action==0{
+                guard session.scope==scope else{throw AgentChatArchive.Failure.mismatch}
+                try AgentChatArchive.save(session,at:url)
+                status="Conversation saved locally (up to 12 completed turns, 512 KiB)."
+            }else if action==1{
+                session=try AgentChatArchive.load(at:url,scope:scope)
+                proposal=nil;captured=nil;reviewed=false;usage=nil;partial="";consent=false
+                status="Saved conversation restored."
+            }else{
+                try AgentChatArchive.remove(at:url)
+                status="Saved transcript deleted. Current conversation remains open."
+            }
+        }catch{status=error.localizedDescription}
     }
     private func credential(_ action:Int){
         do{
@@ -148,7 +201,8 @@ struct WorkspaceChatView:View {
         consent=false
     }
     private func send(){
-        guard !busy,consent else{return}
+        guard !busy,consent,session.scope==scope else{return}
+        let requestScope=scope
         let q=prompt,p=provider,url=endpoint,k=key,m=model,limit=tokens,mode:AgentProtocol.Mode=edit ? .edit:.explain
         let snapshot:AgentContext.Snapshot? = includeFile && path != nil && source != nil ? .init(path:path!,text:source!):nil
         let history=includeHistory ? AgentContext.boundedHistory(turns):[]
@@ -167,6 +221,7 @@ struct WorkspaceChatView:View {
                     text=try AgentProtocol.text(provider:p,data:data)
                 }
                 try Task.checkCancellation()
+                guard scope==requestScope,session.scope==requestScope else{throw CancellationError()}
                 if mode == .edit {
                     let next=try AgentProtocol.proposal(text)
                     proposal=next;captured=snapshot

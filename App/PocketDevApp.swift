@@ -67,6 +67,7 @@ struct WorkspaceView: View {
     @State private var tabs:[URL]=[]
     @State private var showQuickOpen=false
     @State private var showChat=false
+    @State private var chatSession=AgentChatArchive.Session()
     @State private var showCompactChat=false
     @AppStorage("workspaceChatWidth") private var chatWidth:Double=320
     @State private var detailWidth:CGFloat=0
@@ -688,7 +689,7 @@ struct WorkspaceView: View {
         else {showChat.toggle()}
     }
     private var chatPane:some View {
-        WorkspaceChatView(root:root,availablePaths:files.map{relativeName($0)},path:loaded.map{relativeName($0)},source:loaded != nil && loaded==selected && !preview && loaded?.pathExtension.lowercased() != "wasm" ? source:nil,
+        WorkspaceChatView(projectName:projectName,session:$chatSession,root:root,availablePaths:files.map{relativeName($0)},path:loaded.map{relativeName($0)},source:loaded != nil && loaded==selected && !preview && loaded?.pathExtension.lowercased() != "wasm" ? source:nil,
                           apply:{path,before,replacement in
             guard let loaded,selected==loaded,loaded.pathExtension.lowercased() != "wasm",relativeName(loaded)==path,
                   (try? AgentProtocol.validateEdit(expected:before,current:source,replacement:replacement)) != nil else {return false}
