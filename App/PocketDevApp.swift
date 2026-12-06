@@ -97,6 +97,7 @@ struct WorkspaceView: View {
     @State private var showAgent = false
     @State private var showProjectAgent=false
     @State private var showAgentTasks=false
+    @State private var showProjectTasks = false
     @State private var completionRequest:AgentCompletionRequest?
     @State private var showRemote = false
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
@@ -145,6 +146,7 @@ struct WorkspaceView: View {
                 Menu {
                     Button("Switch project",systemImage:"folder"){showProjects=true}
                     Button("Import file",systemImage:"square.and.arrow.down"){showImport=true}
+                    Button("Project Tasks", systemImage: "checklist") { if save() { showProjectTasks = true } }
                     Button("Project Trash", systemImage: "trash") { openTrash() }
                 } label:{Image(systemName:"folder.badge.gearshape").accessibilityLabel("Project management")}
                 Button { showQuickOpen = true } label: { Image(systemName:"doc.text.magnifyingglass").accessibilityLabel("Quick Open") }.keyboardShortcut("p",modifiers:.command)
@@ -224,6 +226,9 @@ struct WorkspaceView: View {
             TextField("Line number",text:$lineInput).keyboardType(.numberPad)
             Button("Go"){if let line=Int(lineInput),let offset=EditorFind.lineOffset(source,line:line){preview=false;editorJump=EditorJump(line:line,offset:offset)}else{error="Line does not exist."}}
             Button("Cancel",role:.cancel){}
+        }
+        .sheet(isPresented: $showProjectTasks) {
+            WorkspaceTasksView(root: root, save: save, refresh: refresh)
         }
         .sheet(isPresented: $showTrash) {
             if let trashStorage {
@@ -678,6 +683,7 @@ struct WorkspaceView: View {
             .init("Switch project","folder"){showProjects=true},
             .init("Import file from Files","square.and.arrow.down"){showImport=true},
             .init("Project Trash", "trash"){openTrash()},
+            .init("Project Tasks", "checklist"){if save(){showProjectTasks=true}},
             .init("Search workspace","magnifyingglass"){if save(){showSearch=true}},
             .init("Replace in workspace","arrow.left.arrow.right"){if save(){showWorkspaceReplace=true}},
             .init("Workspace symbols","list.bullet"){if save(){showSymbols=true}},

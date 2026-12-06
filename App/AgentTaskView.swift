@@ -26,12 +26,7 @@ struct AgentTaskView: View {
     #if NATIVE_PYTHON
     @State private var activePython=false
     #endif
-    private var pythonAvailable:Bool {
-        #if NATIVE_PYTHON
-        if let library=Bundle.main.resourceURL?.appendingPathComponent("python3.13"){return FileManager.default.fileExists(atPath:library.path)}
-        #endif
-        return false
-    }
+    private var pythonAvailable: Bool { WorkspaceTaskRunner.pythonAvailable }
     private var supportedExtensions:[String]{pythonAvailable ? ["json","js","cjs","py"]:["json","js","cjs"]}
     @State private var task:Task<Void,Never>?
     @State private var outcomes:[AgentTasks.Outcome]=[]
@@ -220,39 +215,16 @@ struct AgentTaskView: View {
                     guard let file=refs.first(where:{$0.path==step.path}) else{throw AgentTasks.Failure.invalid}
                     let current=try await Task.detached(priority:.utility){try AgentContext.read(root:base,path:file.path)}.value
                     try AgentTasks.verify(expected:file.text,current:current.text)
-                    if step.kind == .validateJSON{
-                        let result=await Task.detached(priority:.utility){AgentTasks.validateJSON(step,source:current.text)}.value
-                        outcomes.append(result)
-                    }else if step.kind == .runJavaScript{
-                        let result=await JavaScriptRuntime(root:base).execute(current.text,entryPath:step.path)
-                        if !result.succeeded && result.output=="Another runtime is busy or cancelled."{throw AgentProjectPlan.Failure(message:"Another runtime is busy; task not executed.")}
-                        outcomes.append(.init(step:step,passed:result.succeeded,output:result.output))
-                    }else{
+                    let result = try await WorkspaceTaskRunner.run(step, source: current.text, root: base) { active in
                         #if NATIVE_PYTHON
-                        outcomes.append(try await runPython(step:step,source:current.text,base:base))
-                        #else
-                        throw AgentTasks.Failure.invalid
+                        activePython = active
                         #endif
                     }
+                    outcomes.append(result)
                 }
-            }catch{status=error.localizedDescription}
+            } catch { status = error.localizedDescription }
         }
     }
-    #if NATIVE_PYTHON
-    @MainActor private func runPython(step:AgentTasks.Step,source:String,base:URL) async throws->AgentTasks.Outcome{
-        guard pythonAvailable,let library=Bundle.main.resourceURL?.appendingPathComponent("python3.13") else{throw AgentTasks.Failure.invalid}
-        let wrapped=try AgentPythonTask.wrapper(source:source,file:base.appendingPathComponent(step.path),kind:step.kind)
-        guard let lease=RuntimeGate.shared.acquire() else {
-            throw AgentProjectPlan.Failure(message:"Another runtime is busy; task not executed.")
-        }
-        PDResetPythonConsole()
-        activePython=true
-        defer{activePython=false;RuntimeGate.shared.release(lease)}
-        let result=await CommandPanel.python.executeResult(source:wrapped,library:library)
-        let output=PDDrainPythonOutput()+result.output
-        return .init(step:step,passed:result.status==0,output:output+"\n[exit \(result.status)]")
-    }
-    #endif
     private func requestRepair(){
         guard canRepair,repairConsent,!busy,!running,!applying else{return}
         let base=root,all=captured,chosen=repairTargets,data=report,p=provider,url=endpoint,k=key,m=model

@@ -1,0 +1,132 @@
+import SwiftUI
+
+struct WorkspaceTasksView: View {
+    let root: URL
+    let save: () -> Bool
+    let refresh: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var catalog: WorkspaceTaskFile.Catalog?
+    @State private var reviewed: WorkspaceTaskFile.Reviewed?
+    @State private var confirmation = false
+    @State private var running = false
+    @State private var preparing = false
+    @State private var pythonActive = false
+    @State private var result: AgentTasks.Outcome?
+    @State private var status = ""
+    @State private var revision = UUID()
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let catalog {
+                    Section("Tasks") {
+                        if catalog.tasks.isEmpty { Text("The task file has no entries.") }
+                        ForEach(catalog.tasks) { item in
+                            let supported = AgentTasks.supports(item.step.kind, path: item.step.path, pythonAvailable: WorkspaceTaskRunner.pythonAvailable)
+                            Button {
+                                review(item, catalog: catalog)
+                            } label: {
+                                VStack(alignment: .leading) {
+                                    Text(item.name)
+                                    Text(item.step.path + " · " + description(item.step.kind))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    if !supported { Text("Runtime unavailable in this build").font(.caption) }
+                                }
+                            }.disabled(!supported || running || preparing)
+                        }
+                    }
+                }
+                if running || preparing { ProgressView(running ? "Running task…" : "Reading task files…") }
+                #if NATIVE_PYTHON
+                if pythonActive { Button("Request Python interrupt", role: .cancel) { PDRequestPythonStop() } }
+                #endif
+                if let result {
+                    Section(result.passed ? "Passed" : "Failed") {
+                        Text(result.step.path).font(.headline)
+                        Text(String(decoding: result.output.utf8.prefix(16_384), as: UTF8.self))
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                    }
+                }
+                if !status.isEmpty { Text(status).font(.caption).textSelection(.enabled) }
+            }
+            .navigationTitle("Project Tasks")
+            .toolbar {
+                Button("Reload", systemImage: "arrow.clockwise") {
+                    if save() { revision = UUID() }
+                }.disabled(running || preparing)
+                Button("Done") { dismiss() }.disabled(running || preparing)
+            }
+            .interactiveDismissDisabled(running || preparing)
+            .task(id: revision) {
+                let base = root
+                catalog = nil
+                status = ""
+                do {
+                    let loaded = try await Task.detached(priority: .utility) { try WorkspaceTaskFile.load(root: base) }.value
+                    if !Task.isCancelled { catalog = loaded }
+                } catch {
+                    if !Task.isCancelled {
+                        status = "Could not load " + WorkspaceTaskFile.path + ". " + error.localizedDescription
+                    }
+                }
+            }
+            .confirmationDialog("Run reviewed task?", isPresented: $confirmation, titleVisibility: .visible) {
+                Button("Run task") { run() }
+                Button("Cancel", role: .cancel) { reviewed = nil }
+            } message: {
+                if let reviewed {
+                    let step = reviewed.definition.step
+                    Text(reviewed.definition.name + "\n" + step.path + "\n" + description(step.kind) +
+                         (step.kind == .runPython || step.kind == .runJavaScript
+                          ? "\nRun trusted code only. The runtime may access other project files and execution may not be immediately interruptible." : ""))
+                }
+            }
+        }
+    }
+
+    private func review(_ task: WorkspaceTaskFile.Definition, catalog: WorkspaceTaskFile.Catalog) {
+        guard !running, !preparing, save() else { return }
+        let base = root
+        preparing = true
+        status = ""
+        Task { @MainActor in
+            defer { preparing = false }
+            do {
+                reviewed = try await Task.detached(priority: .utility) {
+                    try WorkspaceTaskFile.review(task, catalog: catalog, root: base)
+                }.value
+                confirmation = true
+            } catch { status = error.localizedDescription }
+        }
+    }
+
+    private func run() {
+        guard let reviewed, !running, !preparing, save() else { return }
+        self.reviewed = nil
+        let base = root
+        running = true
+        status = ""
+        result = nil
+        Task { @MainActor in
+            defer { running = false; refresh() }
+            do {
+                try await Task.detached(priority: .utility) { try WorkspaceTaskFile.verify(reviewed, root: base) }.value
+                result = try await WorkspaceTaskRunner.run(reviewed.definition.step, source: reviewed.source, root: base) {
+                    pythonActive = $0
+                }
+            } catch { status = error.localizedDescription }
+        }
+    }
+
+    private func description(_ kind: AgentTasks.Kind) -> String {
+        switch kind {
+        case .validateJSON: return "Validate JSON syntax"
+        case .runJavaScript: return "Run with JavaScriptCore"
+        case .checkPython: return "Check Python syntax"
+        case .runPython: return "Run with CPython"
+        }
+    }
+}

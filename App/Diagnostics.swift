@@ -467,6 +467,22 @@ enum DiagnosticSuite {
             try require(restored == expected, "Restored bytes differ.")
             return "Disposable binary file moved to Trash and restored byte-for-byte."
         })
+        results.append(await check("Versioned project tasks") {
+            let project = root.appendingPathComponent("project-task-fixture", isDirectory: true)
+            try FileManager.default.createDirectory(at: project, withIntermediateDirectories: false)
+            let manifest = try WorkspaceFiles.create(root: project, path: WorkspaceTaskFile.path)
+            let config = try WorkspaceFiles.create(root: project, path: "settings.json")
+            let definition = #"{"version":1,"tasks":[{"id":"check","name":"Check settings","kind":"validate_json","path":"settings.json"}]}"#
+            try Data(definition.utf8).write(to: manifest)
+            try Data(#"{"ready":true}"#.utf8).write(to: config)
+            let catalog = try WorkspaceTaskFile.load(root: project)
+            guard let task = catalog.tasks.first else { throw CocoaError(.fileReadCorruptFile) }
+            let review = try WorkspaceTaskFile.review(task, catalog: catalog, root: project)
+            try WorkspaceTaskFile.verify(review, root: project)
+            let outcome = try await WorkspaceTaskRunner.run(task.step, source: review.source, root: project)
+            try require(outcome.passed, outcome.output)
+            return "A disposable project manifest selected and ran a real JSON validation task."
+        })
         return results
     }
 }

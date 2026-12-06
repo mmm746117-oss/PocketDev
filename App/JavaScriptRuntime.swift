@@ -5,6 +5,13 @@ final class JavaScriptRuntime: @unchecked Sendable {
     struct Result: Sendable {
         let output: String
         let succeeded: Bool
+        let accepted: Bool
+
+        init(output: String, succeeded: Bool, accepted: Bool = true) {
+            self.output = output
+            self.succeeded = succeeded
+            self.accepted = accepted
+        }
     }
     private let queue = DispatchQueue(label: "PocketDev.JavaScript")
     private var context: JSContext?
@@ -21,7 +28,7 @@ final class JavaScriptRuntime: @unchecked Sendable {
             return Result(output: "Source exceeds 2 MB.", succeeded: false)
         }
         guard !Task.isCancelled, let lease = RuntimeGate.shared.acquire() else {
-            return Result(output: "Another runtime is busy or cancelled.", succeeded: false)
+            return Result(output: "Another runtime is busy or cancelled.", succeeded: false, accepted: false)
         }
         defer { RuntimeGate.shared.release(lease) }
         return await withCheckedContinuation { continuation in

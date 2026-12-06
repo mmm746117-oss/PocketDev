@@ -43,18 +43,22 @@ enum AgentTasks {
                   let kind = Kind(rawValue: name), let path = row["path"] as? String,
                   allowed.contains(where: { Data($0.utf8) == Data(path.utf8) }),
                   path.utf8.count <= 1024 else { throw Failure.invalid }
-            let ext = (path as NSString).pathExtension.lowercased()
-            switch kind {
-            case .validateJSON: guard ext == "json" else { throw Failure.invalid }
-            case .runJavaScript: guard ["js", "cjs"].contains(ext) else { throw Failure.invalid }
-            case .checkPython, .runPython: guard pythonAvailable, ext == "py" else { throw Failure.invalid }
-            }
+            guard supports(kind, path: path, pythonAvailable: pythonAvailable) else { throw Failure.invalid }
             let step = Step(kind: kind, path: path)
             guard seen.insert(step.id.lowercased()).inserted else { throw Failure.invalid }
             steps.append(step)
         }
         return Plan(explanation: explanation, steps: steps)
     }
+    static func supports(_ kind: Kind, path: String, pythonAvailable: Bool) -> Bool {
+        let ext = (path as NSString).pathExtension.lowercased()
+        switch kind {
+        case .validateJSON: return ext == "json"
+        case .runJavaScript: return ["js", "cjs"].contains(ext)
+        case .checkPython, .runPython: return pythonAvailable && ext == "py"
+        }
+    }
+
     static func verify(expected: String, current: String) throws {
         guard Data(expected.utf8) == Data(current.utf8) else { throw Failure.stale }
     }
