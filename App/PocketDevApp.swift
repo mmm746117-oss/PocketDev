@@ -93,6 +93,7 @@ struct WorkspaceView: View {
     @State private var showLiveIntelligence = false
     @State private var showAgent = false
     @State private var showProjectAgent=false
+    @State private var completionRequest:AgentCompletionRequest?
     @State private var showRemote = false
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -281,6 +282,16 @@ struct WorkspaceView: View {
         .sheet(isPresented:$showRemote) {
             if let loaded { RemoteRunView(path:relativeName(loaded),source:source,root:root,availablePaths:files.map{relativeName($0)}) }
         }
+        .sheet(item:$completionRequest){request in
+            AgentCompletionView(context:request.context,apply:{value in
+                guard loaded==request.file,selected==request.file,!preview else{return false}
+                do{
+                    let result=try AgentCompletion.insert(expected:request.source,current:source,expectedCursor:request.cursor,currentCursor:cursorOffset,value:value)
+                    source=result.text;cursorOffset=result.cursor;editorJump=EditorJump(line:1,offset:result.cursor)
+                    return true
+                }catch{return false}
+            })
+        }
         .sheet(isPresented:$showProjectAgent){
             ProjectAgentView(root:root,paths:files.map{relativeName($0)},apply:applyProjectAgent)
         }
@@ -458,6 +469,7 @@ struct WorkspaceView: View {
                             Button("Find and Replace"){openFind()}.disabled(loaded != selected || selected.pathExtension.lowercased()=="wasm")
                             Button("Go to line"){lineInput="";showGoTo=true}.disabled(loaded != selected || selected.pathExtension.lowercased()=="wasm")
                             Button("Code outline") { showOutline = true }.disabled(loaded != selected)
+                            Button("AI code completion"){openAICompletion()}.keyboardShortcut(" ",modifiers:[.command,.shift]).disabled(loaded != selected || preview || selected.pathExtension.lowercased()=="wasm")
                             Button("Inspect symbol") { showInspection = true }.disabled(loaded != selected || preview)
                             Button("Live language intelligence…") { showLiveIntelligence = true }.disabled(loaded != selected || preview || CodeIntelligence.Language.detect(selected) == .plain)
                             Button("Remote execution…") { showRemote = true }.disabled(loaded != selected || preview || RemoteRunProtocol.Language.detect(relativeName(selected)) == nil)
@@ -621,6 +633,15 @@ struct WorkspaceView: View {
         }
         refresh();indexRevision=UUID()
     }
+    private func openAICompletion(){
+        guard let loaded,loaded==selected,!preview,loaded.pathExtension.lowercased() != "wasm" else{return}
+        let path=relativeName(loaded)
+        guard AgentContext.validPath(path) else{error="File is not eligible for AI context.";return}
+        do{
+            let context=try AgentCompletion.context(path:path,source:source,cursor:cursorOffset)
+            completionRequest=AgentCompletionRequest(file:loaded,source:source,cursor:cursorOffset,context:context)
+        }catch{self.error=error.localizedDescription}
+    }
     private func openFind(){
         guard let loaded,loaded==selected,loaded.pathExtension.lowercased() != "wasm" else{return}
         findSnapshot=source;findFile=loaded;showFind=true
@@ -654,6 +675,7 @@ struct WorkspaceView: View {
             items.append(.init("Find and Replace","magnifyingglass","⌘F"){openFind()})
             items.append(.init("Go to line","number"){lineInput="";showGoTo=true})
             items.append(.init("Code outline","list.bullet.indent"){showOutline=true})
+            items.append(.init("AI code completion","sparkles","⇧⌘Space"){openAICompletion()})
             items.append(.init("Inspect symbol","scope"){showInspection=true})
         }
         return items
