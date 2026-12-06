@@ -1,6 +1,6 @@
 # Build guide
 
-PocketDev's combined native device workflow builds an unsigned IPA on macOS. Build #49 has recorded iPad diagnostic evidence; Build #50 is the most recent CI-qualified baseline at this checkpoint. Match results to the exact Git revision in PROJECT_STATUS.md.
+PocketDev's combined native device workflow builds an unsigned IPA on macOS. Build #49 has recorded iPad diagnostic evidence; Build #52 is the most recent CI-qualified candidate at this checkpoint. Match results to the exact Git revision in PROJECT_STATUS.md.
 
 Use the **Build unsigned IPA** workflow when an integrated milestone is ready, following the reduced-CI policy in AGENTS.md. Select the intended revision and runtime flavor, confirm runner allowance, and download the versioned artifact after all jobs succeed. Keep the previously verified archive. The build and package checks are separate from signing, installation, LiveContainer launch and device acceptance. Use RELEASE_CHECKLIST.md for that acceptance.
 

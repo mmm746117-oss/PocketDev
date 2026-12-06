@@ -1,6 +1,6 @@
 # PocketDev completion matrix
 
-Audit baseline: local main at 7ae1d5b, GitHub main at e2500a3, build/ipa at 5223979. Build #49 (4030088) has the recorded iPad diagnostic pass (24/24). Build #50 (5223979) has an integrated CI pass. The 57-test portable suite passed on Linux at the audit baseline. Newer source and narrower fixture results do not inherit earlier device or CI qualification.
+Build #52 (74f7435) passed integrated CI, including the native iOS Release build and the 63-test Swift core suite. Build #49 (4030088) remains the latest recorded iPad diagnostic pass (24/24). Device and live provider qualification of the current candidate remain pending.
 
 | Requirement | Status | Evidence and remaining gate |
 |---|---|---|
@@ -11,7 +11,7 @@ Audit baseline: local main at 7ae1d5b, GitHub main at e2500a3, build/ipa at 5223
 | SwiftTerm and native shell, CPython interactive input, JSCore REPL/modules, WebAssembly and HTML preview | Device verified | #49 diagnostic runtime groups; earlier interactive iPad results are user-reported. HTML preview needs separate UI evidence. Package management, full Node compatibility, persistent shell process control and broader previews remain open. |
 | Git status, stage/unstage, commits, branches/diff, HTTPS clone/fetch/pull/push | Partially implemented | #49 diagnostics cover offline Git and public HTTPS. Private authentication, actual push, advancing/divergent pull, merge/conflict workflows and device recovery remain gates. |
 | Workspace rename/removal, recovery, move/copy, templates and ZIP import/export | Partially implemented | Project Trash has local binary/folder recovery and conflict fixtures; native UI qualification is pending. File/folder rename and move now have local real-filesystem and remapping coverage. Native UI, copy, templates and archive interchange remain open. |
-| External AI, model discovery, streaming, cancellation, chat history, Keychain, usage and reviewed completion | Locally verified | Portable fixtures cover payloads, catalogs, transcripts, SSE, usage and insert guards. Apple transport/UI, live models, billing and Keychain need separate qualification. |
+| External AI, model discovery, streaming, cancellation, chat history, Keychain, usage and reviewed completion | Locally verified | Portable fixtures cover payloads, catalogs, transcripts, SSE, usage and insert guards. Native SwiftUI compiles in #52. Device transport/UI, live models, billing and Keychain need separate qualification. |
 | Project Agent edit/create, lexical retrieval, bounded verification and repair–retest | Locally verified | Portable authorization, content checks, rollback and plan tests. Native orchestration, approved rename/removal and semantic retrieval remain open. |
 | Automatic AI inline completion, model tools, cloud escalation | Partially implemented | Manual cursor completion and approved fixed verification operations exist. Automatic inference, generalized tool workflows and routing remain open. |
 | Tasks, tests, Problems/Output panels and real local debugging | Partially implemented | Version 1 project tasks with review and fixed local JSON/JS/Python operations are locally verified at the parser/JSON/stale-check layer. Native runtime and UI qualification, test discovery, structured diagnostics, breakpoints, stepping, variables and call stacks remain open. |
@@ -21,7 +21,7 @@ Audit baseline: local main at 7ae1d5b, GitHub main at e2500a3, build/ipa at 5223
 | Local AI Studio, model import/download, inference, resource governance and benchmarks | Not implemented | No bundled engine or measured model qualification on iPad or Windows. |
 | Windows client, installed toolchains and interoperable workflows | Not implemented | WSL is an optional worker host. Native Windows client, cross-platform testing and interoperability remain open. |
 | Reliability, accessibility, performance, release and deploy | Partially implemented | Disposable diagnostics, baseline CI/IPA, bounded indexing and separate launch gates exist. Latest native regression, recovery drills, accessibility, long workloads, privacy, license inventory, signing and deployment remain open. |
-| Publish accumulated checkpoints and run native CI for them | Blocked with evidence | GitHub permission reports push=false; CLI has no login and push dry run could not obtain credentials. Local commits and recovery bundle preserve work. Repository write access or an owner push unblocks qualification of new commits. |
+| Publish accumulated checkpoints and run native CI for them | CI verified | The repository owner connection published all eight checkpoints with matching source trees. Build #51 found two SwiftUI type-check failures; corrective Build #52 passed native CI. |
 
 ## Completion order
 
