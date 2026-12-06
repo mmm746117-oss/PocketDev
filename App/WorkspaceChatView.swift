@@ -43,130 +43,211 @@ struct WorkspaceChatView:View {
     @State private var proposal:AgentProtocol.Proposal?
     @State private var captured:AgentContext.Snapshot?
     @State private var reviewed=false
-    var body:some View {
-        VStack(spacing:0) {
-            HStack {
-                Label("AI Chat",systemImage:"sparkles").font(.headline)
-                Spacer()
-                Button{settings=true}label:{Image(systemName:"gearshape").accessibilityLabel("AI settings")}.disabled(busy)
-                Menu {
-                    Button("Advanced multi-file agent"){advanced()}.disabled(busy)
-                    Button("Save conversation locally"){confirmSaveArchive=true}.disabled(busy || turns.isEmpty)
-                    Button("Restore saved conversation"){confirmRestoreArchive=true}.disabled(busy)
-                    Button("Delete saved conversation",role:.destructive){deleteArchive=true}.disabled(busy)
-                    Button("Clear conversation",role:.destructive){turns=[];proposal=nil;captured=nil;partial="";usage=nil;status="";consent=false}.disabled(busy)
-                }label:{Image(systemName:"ellipsis.circle")}
-                Button(action:close){Image(systemName:"xmark").accessibilityLabel("Close AI chat")}
-            }.padding(10)
-            Divider()
-            ScrollViewReader{proxy in
-                ScrollView{
-                    LazyVStack(alignment:.leading,spacing:12){
-                        if turns.isEmpty {Text("Ask a coding question or propose an edit to the active file. Configure your own API key first.").font(.caption).foregroundStyle(.secondary)}
-                        ForEach(Array(turns.enumerated()),id:\.offset){item in
-                            VStack(alignment:.leading,spacing:6){
-                                Text("You").font(.caption.bold()).foregroundStyle(.secondary)
-                                Text(item.element.question).textSelection(.enabled)
-                                Text("Assistant").font(.caption.bold()).foregroundStyle(.secondary)
-                                Text(item.element.answer).textSelection(.enabled)
-                            }.font(.footnote).padding(8).frame(maxWidth:.infinity,alignment:.leading).background(Color.secondary.opacity(0.08),in:RoundedRectangle(cornerRadius:8))
-                        }
-                        if let proposal,let captured {
-                            VStack(alignment:.leading,spacing:8){
-                                Text("Review: "+captured.path).font(.headline)
-                                Text(proposal.explanation)
-                                Text(AgentDiff.preview(before:captured.text,after:proposal.replacement)).font(.caption.monospaced()).textSelection(.enabled)
-                                DisclosureGroup("Full replacement"){Text(proposal.replacement).font(.caption.monospaced()).textSelection(.enabled);Toggle("Reviewed complete file",isOn:$reviewed)}
-                                Button("Apply to editor"){if apply(captured.path,captured.text,proposal.replacement){self.proposal=nil;self.captured=nil;status="Applied. Save to write to disk."}else{status="Active file changed. Edit not applied.";reviewed=false}}.disabled(!reviewed || busy)
-                            }.font(.footnote).padding(8)
-                        }
-                        if busy && !partial.isEmpty {
-                            VStack(alignment:.leading,spacing:6){
-                                Text(edit ? "Receiving proposal (unverified)":"Assistant · streaming").font(.caption.bold())
-                                if !edit {Text(partial).font(.footnote).textSelection(.enabled)}
-                                else{Text("\(partial.utf8.count) bytes received").font(.caption)}
-                            }.frame(maxWidth:.infinity,alignment:.leading)
-                        }
-                        if let usage{Text(usage.summary).font(.caption2).foregroundStyle(.secondary)}
-                        if !status.isEmpty {Text(status).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)}
-                        if busy{ProgressView("Requesting model…")}
-                        Color.clear.frame(height:1).id("end")
-                    }.padding(10)
-                }.onChange(of:turns.count){_,_ in proxy.scrollTo("end",anchor:.bottom)}
+    var body: some View {
+        chatLifecycle
+            .confirmationDialog("Save this conversation locally?", isPresented: $confirmSaveArchive, titleVisibility: .visible) {
+                Button("Save transcript") { archive(0) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Replaces this project's previous saved transcript. Includes completed questions and answers, which may contain code or sensitive information. API credentials, attachments and edit approvals are not separately saved.")
             }
+            .confirmationDialog("Restore saved conversation?", isPresented: $confirmRestoreArchive, titleVisibility: .visible) {
+                Button("Restore transcript") { archive(1) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Replaces the current conversation only if the saved provider, endpoint and model match.")
+            }
+            .confirmationDialog("Delete this project's saved conversation?", isPresented: $deleteArchive, titleVisibility: .visible) {
+                Button("Delete local transcript", role: .destructive) { archive(2) }
+                Button("Cancel", role: .cancel) {}
+            }
+            .sheet(isPresented: $settings) { providerSettings }
+            .sheet(isPresented: $showAttachments) { attachmentPicker }
+            .sheet(isPresented: $reviewContext) { contextSheet }
+    }
+
+    private var chatLifecycle: some View {
+        VStack(spacing: 0) {
+            chatHeader
             Divider()
-            VStack(alignment:.leading,spacing:6){
-                Picker("Mode",selection:$edit){Text("Ask").tag(false);Text("Edit").tag(true)}.pickerStyle(.segmented).onChange(of:edit){_,v in includeFile=v;consent=false}
-                Toggle("Include active file",isOn:$includeFile).disabled(edit || source==nil).font(.caption)
-                if includeFile,let path,let source {
-                    Button("Review "+path+" (\(source.utf8.count) bytes)"){contextPreview=source;reviewContext=true}.font(.caption).lineLimit(2)
-                }
-                Button("Project context (\(attachments.count) files)",systemImage:"paperclip"){showAttachments=true}.font(.caption)
-                Toggle("Include recent conversation",isOn:$includeHistory).font(.caption)
-                TextEditor(text:$prompt).font(.body).frame(height:86).overlay(RoundedRectangle(cornerRadius:6).stroke(Color.secondary.opacity(0.25)))
-                Toggle("Authorize this request",isOn:$consent).font(.caption)
-                HStack{
-                    if busy {Button("Cancel",role:.cancel){task?.cancel()}}
-                    Spacer()
-                    Button("Send",systemImage:"arrow.up.circle.fill"){send()}.buttonStyle(.borderedProminent)
-                        .disabled(busy || !consent || key.isEmpty || model.isEmpty || prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || (edit && source==nil))
-                }
-            }.padding(10).disabled(busy)
-            if busy {Button("Cancel request",role:.cancel){task?.cancel()}.padding(6)}
+            transcript
+            Divider()
+            composer
+            if busy { Button("Cancel request", role: .cancel) { task?.cancel() }.padding(6) }
         }
-        .onChange(of:prompt){_,_ in consent=false}
-        .onAppear{syncScope()}
-        .onChange(of:scope){old,next in
+        .onAppear { syncScope() }
+        .onChange(of: scope) { old, next in
             task?.cancel()
-            if old.provider != next.provider || old.endpoint != next.endpoint {key=""}
+            if old.provider != next.provider || old.endpoint != next.endpoint { key = "" }
             syncScope()
         }
-        .confirmationDialog("Save this conversation locally?",isPresented:$confirmSaveArchive,titleVisibility:.visible){
-            Button("Save transcript"){archive(0)}
-            Button("Cancel",role:.cancel){}
-        }message:{Text("Replaces this project's previous saved transcript. Includes completed questions and answers, which may contain code or sensitive information. API credentials, attachments and edit approvals are not separately saved.")}
-        .confirmationDialog("Restore saved conversation?",isPresented:$confirmRestoreArchive,titleVisibility:.visible){
-            Button("Restore transcript"){archive(1)}
-            Button("Cancel",role:.cancel){}
-        }message:{Text("Replaces the current conversation only if the saved provider, endpoint and model match.")}
-        .confirmationDialog("Delete this project's saved conversation?",isPresented:$deleteArchive,titleVisibility:.visible){
-            Button("Delete local transcript",role:.destructive){archive(2)}
-            Button("Cancel",role:.cancel){}
-        }
-        .onChange(of:tokens){_,_ in consent=false}
-        .onChange(of:streaming){_,_ in consent=false}
-        .onChange(of:attachments){_,_ in consent=false}
-        .onChange(of:includeFile){_,_ in consent=false}
-        .onChange(of:includeHistory){_,_ in consent=false}
-        .onChange(of:path){_,_ in consent=false}
-        .onChange(of:source){_,_ in consent=false}
-        .onChange(of:reviewContext){_,v in if !v{contextPreview=""}}
-        .onDisappear{task?.cancel();key="";contextPreview="";partial=""}
-        .sheet(isPresented:$showAttachments){
-            ChatAttachmentsView(root:root,paths:availablePaths,activePath:includeFile ? path:nil,activeSource:includeFile ? source:nil,snapshots:$attachments,taskPrompt:prompt)
-        }
-        .sheet(isPresented:$reviewContext){NavigationStack{ScrollView{Text(contextPreview).font(.caption.monospaced()).textSelection(.enabled).padding()}.navigationTitle("Active file context").toolbar{Button("Done"){reviewContext=false}}}}
-        .sheet(isPresented:$settings){
-            NavigationStack {
-                Form {
-                    Button("NVIDIA Build preset"){provider = .compatible;endpoint="https://integrate.api.nvidia.com/v1/chat/completions";model="";key="";syncScope()}
-                    Picker("Provider",selection:$provider){ForEach(AgentProtocol.Provider.allCases,id:\.self){Text($0.rawValue).tag($0)}}.onChange(of:provider){_,v in endpoint=v.defaultEndpoint;key="";syncScope()}
-                    TextField("HTTPS endpoint",text:$endpoint).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(provider != .compatible).onChange(of:endpoint){_,_ in key="";syncScope()}
-                    SecureField("API key",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled().onChange(of:key){_,_ in consent=false}
-                    TextField("Model identifier",text:$model).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    AgentModelPicker(provider: $provider, endpoint: $endpoint, key: $key, model: $model)
-                    Toggle("Stream responses",isOn:$streaming)
-                    Text("Disable streaming for models or endpoints without event-stream support.").font(.caption)
-                    Picker("Output tokens",selection:$tokens){ForEach([2048,4096,8192,16384,32768],id:\.self){Text(String($0)).tag($0)}}
-                    Button("Load saved key"){credential(0)}
-                    Button("Save key to Keychain"){credential(1)}.disabled(key.isEmpty)
-                    Button("Forget saved key",role:.destructive){credential(2)}
-                    Text(status).font(.caption)
-                    Text("Keys are session-only unless saved explicitly. Completed chat turns survive panel changes during this project session. Save or restore a local transcript from the chat menu. No automatic source upload. Provider quotas and token limits vary.").font(.caption)
-                }.navigationTitle("AI configuration").toolbar{Button("Done"){consent=false;settings=false}}
-            }.interactiveDismissDisabled(false)
+        .onChange(of: prompt) { _, _ in consent = false }
+        .onChange(of: tokens) { _, _ in consent = false }
+        .onChange(of: streaming) { _, _ in consent = false }
+        .onChange(of: attachments) { _, _ in consent = false }
+        .onChange(of: includeFile) { _, _ in consent = false }
+        .onChange(of: includeHistory) { _, _ in consent = false }
+        .onChange(of: path) { _, _ in consent = false }
+        .onChange(of: source) { _, _ in consent = false }
+        .onChange(of: reviewContext) { _, visible in if !visible { contextPreview = "" } }
+        .onDisappear { task?.cancel(); key = ""; contextPreview = ""; partial = "" }
+    }
+
+    private var chatHeader: some View {
+        HStack {
+            Label("AI Chat", systemImage: "sparkles").font(.headline)
+            Spacer()
+            Button {
+                settings = true
+            } label: {
+                Image(systemName: "gearshape").accessibilityLabel("AI settings")
+            }.disabled(busy)
+            Menu {
+                Button("Advanced multi-file agent") { advanced() }.disabled(busy)
+                Button("Save conversation locally") { confirmSaveArchive = true }.disabled(busy || turns.isEmpty)
+                Button("Restore saved conversation") { confirmRestoreArchive = true }.disabled(busy)
+                Button("Delete saved conversation", role: .destructive) { deleteArchive = true }.disabled(busy)
+                Button("Clear conversation", role: .destructive) {
+                    turns = []; proposal = nil; captured = nil; partial = ""; usage = nil; status = ""; consent = false
+                }.disabled(busy)
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            Button(action: close) { Image(systemName: "xmark").accessibilityLabel("Close AI chat") }
+        }.padding(10)
+    }
+
+    private var transcript: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    if turns.isEmpty {
+                        Text("Ask a coding question or propose an edit to the active file. Configure your own API key first.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(turns.indices, id: \.self) { index in chatTurn(turns[index]) }
+                    if let proposal, let captured { proposalReview(proposal, captured: captured) }
+                    if busy && !partial.isEmpty { streamingProgress }
+                    if let usage { Text(usage.summary).font(.caption2).foregroundStyle(.secondary) }
+                    if !status.isEmpty { Text(status).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
+                    if busy { ProgressView("Requesting model…") }
+                    Color.clear.frame(height: 1).id("end")
+                }.padding(10)
+            }.onChange(of: turns.count) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
         }
     }
+
+    private func chatTurn(_ turn: AgentContext.Turn) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("You").font(.caption.bold()).foregroundStyle(.secondary)
+            Text(turn.question).textSelection(.enabled)
+            Text("Assistant").font(.caption.bold()).foregroundStyle(.secondary)
+            Text(turn.answer).textSelection(.enabled)
+        }
+        .font(.footnote)
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func proposalReview(_ proposal: AgentProtocol.Proposal, captured: AgentContext.Snapshot) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Review: " + captured.path).font(.headline)
+            Text(proposal.explanation)
+            Text(AgentDiff.preview(before: captured.text, after: proposal.replacement))
+                .font(.caption.monospaced()).textSelection(.enabled)
+            DisclosureGroup("Full replacement") {
+                Text(proposal.replacement).font(.caption.monospaced()).textSelection(.enabled)
+                Toggle("Reviewed complete file", isOn: $reviewed)
+            }
+            Button("Apply to editor") {
+                if apply(captured.path, captured.text, proposal.replacement) {
+                    self.proposal = nil
+                    self.captured = nil
+                    status = "Applied. Save to write to disk."
+                } else {
+                    status = "Active file changed. Edit not applied."
+                    reviewed = false
+                }
+            }.disabled(!reviewed || busy)
+        }.font(.footnote).padding(8)
+    }
+
+    private var streamingProgress: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(edit ? "Receiving proposal (unverified)" : "Assistant · streaming").font(.caption.bold())
+            if edit { Text("\(partial.utf8.count) bytes received").font(.caption) }
+            else { Text(partial).font(.footnote).textSelection(.enabled) }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var canSend: Bool {
+        !busy && consent && !key.isEmpty && !model.isEmpty &&
+            !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (!edit || source != nil)
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("Mode", selection: $edit) {
+                Text("Ask").tag(false)
+                Text("Edit").tag(true)
+            }.pickerStyle(.segmented).onChange(of: edit) { _, value in includeFile = value; consent = false }
+            Toggle("Include active file", isOn: $includeFile).disabled(edit || source == nil).font(.caption)
+            if includeFile, let path, let source {
+                Button("Review \(path) (\(source.utf8.count) bytes)") {
+                    contextPreview = source
+                    reviewContext = true
+                }.font(.caption).lineLimit(2)
+            }
+            Button("Project context (\(attachments.count) files)", systemImage: "paperclip") {
+                showAttachments = true
+            }.font(.caption)
+            Toggle("Include recent conversation", isOn: $includeHistory).font(.caption)
+            TextEditor(text: $prompt).font(.body).frame(height: 86)
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.25)))
+            Toggle("Authorize this request", isOn: $consent).font(.caption)
+            HStack {
+                Spacer()
+                Button("Send", systemImage: "arrow.up.circle.fill") { send() }
+                    .buttonStyle(.borderedProminent).disabled(!canSend)
+            }
+        }.padding(10).disabled(busy)
+    }
+
+    private var attachmentPicker: some View {
+        ChatAttachmentsView(root: root, paths: availablePaths, activePath: includeFile ? path : nil,
+                            activeSource: includeFile ? source : nil, snapshots: $attachments, taskPrompt: prompt)
+    }
+
+    private var contextSheet: some View {
+        NavigationStack {
+            ScrollView { Text(contextPreview).font(.caption.monospaced()).textSelection(.enabled).padding() }
+                .navigationTitle("Active file context")
+                .toolbar { Button("Done") { reviewContext = false } }
+        }
+    }
+
+    private var providerSettings: some View {
+        NavigationStack {
+            Form {
+                Button("NVIDIA Build preset"){provider = .compatible;endpoint="https://integrate.api.nvidia.com/v1/chat/completions";model="";key="";syncScope()}
+                Picker("Provider",selection:$provider){ForEach(AgentProtocol.Provider.allCases,id:\.self){Text($0.rawValue).tag($0)}}.onChange(of:provider){_,v in endpoint=v.defaultEndpoint;key="";syncScope()}
+                TextField("HTTPS endpoint",text:$endpoint).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(provider != .compatible).onChange(of:endpoint){_,_ in key="";syncScope()}
+                SecureField("API key",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled().onChange(of:key){_,_ in consent=false}
+                TextField("Model identifier",text:$model).textInputAutocapitalization(.never).autocorrectionDisabled()
+                AgentModelPicker(provider: $provider, endpoint: $endpoint, key: $key, model: $model)
+                Toggle("Stream responses",isOn:$streaming)
+                Text("Disable streaming for models or endpoints without event-stream support.").font(.caption)
+                Picker("Output tokens",selection:$tokens){ForEach([2048,4096,8192,16384,32768],id:\.self){Text(String($0)).tag($0)}}
+                Button("Load saved key"){credential(0)}
+                Button("Save key to Keychain"){credential(1)}.disabled(key.isEmpty)
+                Button("Forget saved key",role:.destructive){credential(2)}
+                Text(status).font(.caption)
+                Text("Keys are session-only unless saved explicitly. Completed chat turns survive panel changes during this project session. Save or restore a local transcript from the chat menu. No automatic source upload. Provider quotas and token limits vary.").font(.caption)
+            }.navigationTitle("AI configuration").toolbar{Button("Done"){consent=false;settings=false}}
+        }.interactiveDismissDisabled(false)
+    }
+
     private func syncScope(){
         if session.scope != scope{
             session.select(scope)
