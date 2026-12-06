@@ -19,7 +19,7 @@ struct CodingAgentView: View {
     @State private var maxTokens = 2048
     @State private var streaming = false
     @State private var partial = ""
-    @State private var usage: AgentStream.Usage?
+    @State private var usage: AgentProtocol.Usage?
     @State private var busy = false
     @State private var response = ""
     @State private var proposed: AgentProtocol.Proposal?
@@ -145,7 +145,7 @@ struct CodingAgentView: View {
                     Section("Response") { Text(response).textSelection(.enabled) }
                 }
                 if let usage {
-                    Text("Provider usage: \(usage.input) input · \(usage.output) output tokens")
+                    Text(usage.summary)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -273,16 +273,10 @@ struct CodingAgentView: View {
             do {
                 let payload = try AgentProtocol.payload(provider:p,endpoint:url,key:credential,model:modelID,mode:operation,
                     prompt:question,path:path,source:active,maxTokens:budget,contextFiles:references,history:previous,diagnosticSummary:diagnostic,stream:useStream)
-                let client = AgentHTTPClient()
-                let text: String
-                if useStream {
-                    let result = try await client.stream(payload, onUpdate: { partial = $0 })
-                    text = result.text
-                    usage = result.usage
-                } else {
-                    text = try AgentProtocol.text(provider: p, data: try await client.send(payload))
-                }
+                let completion = try await AgentHTTPClient().complete(payload) { partial = $0 }
                 try Task.checkCancellation()
+                let text = completion.text
+                usage = completion.usage
                 if operation == .edit { proposed = try AgentProtocol.proposal(text) }
                 else if operation == .batch {
                     guard let active else { throw AgentProtocol.Failure.proposal }

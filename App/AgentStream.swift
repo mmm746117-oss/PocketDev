@@ -15,14 +15,6 @@ struct AgentStream {
             }
         }
     }
-    struct Usage: Equatable, Sendable {
-        let input: Int
-        let output: Int
-    }
-    struct Result: Sendable {
-        let text: String
-        let usage: Usage?
-    }
     private var line = Data()
     private var event = Data()
     private var total = 0
@@ -32,7 +24,7 @@ struct AgentStream {
     private var reasoning = false
     private(set) var text = ""
     private(set) var done = false
-    private var usage: Usage?
+    private var usage: AgentProtocol.Usage?
     private let provider: AgentProtocol.Provider
     private var claudeStarted = false
     private var claudeBlock: String?
@@ -96,8 +88,7 @@ struct AgentStream {
 
     private mutating func consumeCompatible(_ object: [String: Any]) throws {
         guard let choices = object["choices"] as? [[String: Any]], choices.count <= 1 else { throw Failure.malformed }
-        if let u = object["usage"] as? [String:Any], let i = u["prompt_tokens"] as? Int, let o = u["completion_tokens"] as? Int,
-           (0...1_000_000_000).contains(i), (0...1_000_000_000).contains(o) { usage = .init(input:i,output:o) }
+        if let tokens = AgentProtocol.tokenUsage(.compatible, object: object) { usage = tokens }
         guard let choice = choices.first else { return }
         guard !stopped, (choice["index"] as? Int ?? 0) == 0, let delta = choice["delta"] as? [String:Any] else { throw Failure.malformed }
         for key in ["tool_calls","function_call","refusal"] {
@@ -121,7 +112,9 @@ struct AgentStream {
                   message["role"] as? String == "assistant",
                   let content = message["content"] as? [[String: Any]], content.isEmpty else { throw Failure.malformed }
             claudeStarted = true
-            claudeInputTokens = Self.tokenCount((message["usage"] as? [String: Any])?["input_tokens"])
+            if let reported = message["usage"] as? [String: Any] {
+                claudeInputTokens = AgentProtocol.claudeInputTokens(reported)
+            }
         case "content_block_start":
             guard claudeStarted, !stopped, claudeBlock == nil, index == claudeIndex,
                   let block = object["content_block"] as? [String: Any],
@@ -152,7 +145,7 @@ struct AgentStream {
                 try stop(reason, complete: "end_turn", truncated: "max_tokens")
             }
             if let input = claudeInputTokens,
-               let output = Self.tokenCount((object["usage"] as? [String: Any])?["output_tokens"]) {
+               let output = AgentProtocol.tokenCount((object["usage"] as? [String: Any])?["output_tokens"]) {
                 usage = .init(input: input, output: output)
             }
         case "message_stop":
@@ -166,11 +159,7 @@ struct AgentStream {
         if let feedback = object["promptFeedback"] as? [String: Any], feedback["blockReason"] != nil {
             throw Failure.unsupported
         }
-        if let metadata = object["usageMetadata"] as? [String: Any],
-           let input = Self.tokenCount(metadata["promptTokenCount"]),
-           let candidates = Self.tokenCount(metadata["candidatesTokenCount"]) {
-            usage = .init(input: input, output: candidates + (Self.tokenCount(metadata["thoughtsTokenCount"]) ?? 0))
-        }
+        if let tokens = AgentProtocol.tokenUsage(.gemini, object: object) { usage = tokens }
         if object["candidates"] == nil, object["usageMetadata"] != nil || object["promptFeedback"] != nil { return }
         guard let candidates = object["candidates"] as? [[String: Any]], candidates.count <= 1 else { throw Failure.malformed }
         guard let candidate = candidates.first else { return }
@@ -206,16 +195,11 @@ struct AgentStream {
         stopped = true
     }
 
-    private static func tokenCount(_ value: Any?) -> Int? {
-        guard let count = value as? Int, (0...1_000_000_000).contains(count) else { return nil }
-        return count
-    }
-
-    func finish() throws -> Result {
+    func finish() throws -> AgentProtocol.Completion {
         // Gemini ends at EOF and can send a usage-only event after its STOP candidate.
         let terminal = provider == .gemini ? line.isEmpty && event.isEmpty : done
         guard terminal && stopped else { throw Failure.incomplete }
         guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { throw reasoning ? Failure.reasoningOnly : Failure.incomplete }
-        return Result(text:text,usage:usage)
+        return AgentProtocol.Completion(text: text, usage: usage)
     }
 }

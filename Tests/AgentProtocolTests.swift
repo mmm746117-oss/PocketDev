@@ -37,6 +37,21 @@ final class AgentProtocolTests: XCTestCase {
         XCTAssertThrowsError(try AgentProtocol.text(provider:.compatible,data:Data(#"{"choices":[{"finish_reason":"length","message":{"content":"partial"}}]}"#.utf8)))
         XCTAssertThrowsError(try AgentProtocol.text(provider:.gemini,data:Data(#"{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"text":"partial"}]}}]}"#.utf8)))
     }
+    func testCompletionUsageAcrossProviders() throws {
+        let cases: [(AgentProtocol.Provider, String, AgentProtocol.Usage?)] = [
+            (.compatible, #"{"choices":[{"finish_reason":"stop","message":{"content":"hello"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}"#, .init(input: 10, output: 5)),
+            (.anthropic, #"{"stop_reason":"end_turn","content":[{"type":"text","text":"hello"}],"usage":{"input_tokens":10,"cache_creation_input_tokens":null,"cache_read_input_tokens":12,"output_tokens":5}}"#, .init(input: 22, output: 5)),
+            (.gemini, #"{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"hello"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"thoughtsTokenCount":3}}"#, .init(input: 10, output: 8)),
+            (.compatible, #"{"choices":[{"finish_reason":"stop","message":{"content":"hello"}}],"usage":{"prompt_tokens":true,"completion_tokens":5}}"#, nil),
+            (.compatible, #"{"choices":[{"finish_reason":"stop","message":{"content":"hello"}}],"usage":{"prompt_tokens":-3,"completion_tokens":5}}"#, nil)
+        ]
+        for (provider, json, usage) in cases {
+            let result = try AgentProtocol.completion(provider: provider, data: Data(json.utf8))
+            XCTAssertEqual(result.text, "hello")
+            XCTAssertEqual(result.usage, usage)
+        }
+    }
+
     func testExplicitContextAndHistory() throws {
         let file = AgentContext.Snapshot(path:"src/helper.py",text:"def helper(): pass")
         let turn = AgentContext.Turn(question:"prior question",answer:"prior answer")

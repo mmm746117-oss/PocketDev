@@ -17,7 +17,7 @@ struct WorkspaceChatView:View {
     @AppStorage("chatTokens") private var tokens=8192
     @AppStorage("chatStreaming") private var streaming=true
     @State private var partial=""
-    @State private var usage:AgentStream.Usage?
+    @State private var usage:AgentProtocol.Usage?
     @State private var attachments:[AgentContext.Snapshot]=[]
     @State private var showAttachments=false
     @State private var key=""
@@ -87,7 +87,7 @@ struct WorkspaceChatView:View {
                                 else{Text("\(partial.utf8.count) bytes received").font(.caption)}
                             }.frame(maxWidth:.infinity,alignment:.leading)
                         }
-                        if let usage{Text("Provider usage: \(usage.input) input · \(usage.output) output tokens").font(.caption2).foregroundStyle(.secondary)}
+                        if let usage{Text(usage.summary).font(.caption2).foregroundStyle(.secondary)}
                         if !status.isEmpty {Text(status).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)}
                         if busy{ProgressView("Requesting model…")}
                         Color.clear.frame(height:1).id("end")
@@ -211,16 +211,11 @@ struct WorkspaceChatView:View {
             defer{busy=false;partial=""}
             do {
                 let payload=try AgentProtocol.payload(provider:p,endpoint:url,key:k,model:m,mode:mode,prompt:q,path:snapshot?.path ?? "",source:snapshot?.text,maxTokens:limit,contextFiles:refs,history:history,stream:useStream)
-                let text:String
-                if useStream {
-                    let result=try await AgentHTTPClient().stream(payload,onUpdate:{value in partial=value})
-                    text=result.text;usage=result.usage
-                }else{
-                    let data=try await AgentHTTPClient().send(payload)
-                    text=try AgentProtocol.text(provider:p,data:data)
-                }
+                let completion = try await AgentHTTPClient().complete(payload) { partial = $0 }
                 try Task.checkCancellation()
                 guard scope==requestScope,session.scope==requestScope else{throw CancellationError()}
+                let text = completion.text
+                usage = completion.usage
                 if mode == .edit {
                     let next=try AgentProtocol.proposal(text)
                     proposal=next;captured=snapshot

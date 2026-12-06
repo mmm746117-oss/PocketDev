@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 
 enum AgentProtocol {
     enum Provider: String, CaseIterable, Sendable {
@@ -32,9 +33,20 @@ enum AgentProtocol {
     }
     struct Payload {
         let provider: Provider
+        let streaming: Bool
         let url: URL
         let headers: [String:String]
         let body: Data
+    }
+    struct Completion: Sendable {
+        let text: String
+        let usage: Usage?
+    }
+    struct Usage: Equatable, Sendable {
+        let input: Int
+        let output: Int
+
+        var summary: String { "Provider usage: \(input) input · \(output) output tokens" }
     }
     struct Proposal: Codable, Equatable, Sendable {
         let explanation: String
@@ -138,6 +150,9 @@ enum AgentProtocol {
         case .compatible:
             headers["Authorization"] = "Bearer " + key
             body = ["model":model,"max_tokens":maxTokens,"stream":stream,"messages":[["role":"system","content":system],["role":"user","content":user]]]
+            if stream && url.host?.lowercased() == "api.openai.com" && url.port == nil && url.path == "/v1/chat/completions" {
+                body["stream_options"] = ["include_usage": true]
+            }
         case .anthropic:
             headers["x-api-key"] = key
             headers["anthropic-version"] = "2023-06-01"
@@ -147,9 +162,13 @@ enum AgentProtocol {
             headers["x-goog-api-key"] = key
             body = ["systemInstruction":["parts":[["text":system]]],"contents":[["role":"user","parts":[["text":user]]]],"generationConfig":["maxOutputTokens":maxTokens]]
         }
-        return Payload(provider:provider,url:url,headers:headers,body:try JSONSerialization.data(withJSONObject:body))
+        return Payload(provider:provider,streaming:stream,url:url,headers:headers,body:try JSONSerialization.data(withJSONObject:body))
     }
     static func text(provider:Provider,data:Data) throws -> String {
+        try completion(provider: provider, data: data).text
+    }
+
+    static func completion(provider: Provider, data: Data) throws -> Completion {
         guard data.count <= 524288, let o = try JSONSerialization.jsonObject(with:data) as? [String:Any] else { throw Failure.response }
         let result:String?
         switch provider {
@@ -174,8 +193,44 @@ enum AgentProtocol {
             result = ((candidate?["content"] as? [String:Any])?["parts"] as? [[String:Any]])?.filter{$0["thought"] as? Bool != true}.compactMap{$0["text"] as? String}.joined(separator:"\n")
         }
         guard let result, !result.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, result.utf8.count <= 131072 else { throw Failure.response }
-        return result
+        return Completion(text: result, usage: tokenUsage(provider, object: o))
     }
+
+    static func tokenUsage(_ provider: Provider, object: [String: Any]) -> Usage? {
+        switch provider {
+        case .compatible:
+            guard let usage = object["usage"] as? [String: Any],
+                  let input = tokenCount(usage["prompt_tokens"]),
+                  let output = tokenCount(usage["completion_tokens"]) else { return nil }
+            return Usage(input: input, output: output)
+        case .anthropic:
+            guard let usage = object["usage"] as? [String: Any],
+                  let input = claudeInputTokens(usage),
+                  let output = tokenCount(usage["output_tokens"]) else { return nil }
+            return Usage(input: input, output: output)
+        case .gemini:
+            guard let metadata = object["usageMetadata"] as? [String: Any],
+                  let input = tokenCount(metadata["promptTokenCount"]),
+                  let candidates = tokenCount(metadata["candidatesTokenCount"]),
+                  let thoughts = tokenCount(metadata["thoughtsTokenCount"], optional: true) else { return nil }
+            return Usage(input: input, output: candidates + thoughts)
+        }
+    }
+
+    static func claudeInputTokens(_ usage: [String: Any]) -> Int? {
+        guard let input = tokenCount(usage["input_tokens"]),
+              let created = tokenCount(usage["cache_creation_input_tokens"], optional: true),
+              let cached = tokenCount(usage["cache_read_input_tokens"], optional: true) else { return nil }
+        return input + created + cached
+    }
+
+    static func tokenCount(_ value: Any?, optional: Bool = false) -> Int? {
+        if optional && (value == nil || value is NSNull) { return 0 }
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              let count = value as? Int, (0...1_000_000_000).contains(count) else { return nil }
+        return count
+    }
+
     static func proposal(_ text:String) throws -> Proposal {
         let data = Data(text.utf8)
         guard data.count <= 131072,

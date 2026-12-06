@@ -2,7 +2,7 @@ import XCTest
 @testable import PocketDev
 
 final class AgentStreamTests:XCTestCase {
-    private func parse(_ wire:String, provider:AgentProtocol.Provider = .compatible)throws->AgentStream.Result {
+    private func parse(_ wire:String, provider:AgentProtocol.Provider = .compatible)throws->AgentProtocol.Completion {
         var s=AgentStream(provider:provider)
         for b in wire.utf8{try s.feed(b)}
         return try s.finish()
@@ -34,6 +34,10 @@ final class AgentStreamTests:XCTestCase {
         let body=try XCTUnwrap(JSONSerialization.jsonObject(with:p.body) as? [String:Any])
         XCTAssertEqual(body["stream"] as? Bool,true)
         XCTAssertEqual(p.headers["Accept"],"text/event-stream")
+        XCTAssertEqual((body["stream_options"] as? [String: Bool])?["include_usage"], true)
+        let custom = try AgentProtocol.payload(provider:.compatible,endpoint:"https://provider.example/v1/chat/completions",key:"fixture-key",model:"m",mode:.explain,prompt:"hello",path:"",source:nil,maxTokens:1024,stream:true)
+        let customBody = try XCTUnwrap(JSONSerialization.jsonObject(with: custom.body) as? [String: Any])
+        XCTAssertNil(customBody["stream_options"])
         let claude = try AgentProtocol.payload(provider:.anthropic,endpoint:AgentProtocol.Provider.anthropic.defaultEndpoint,key:"fixture-key",model:"m",mode:.explain,prompt:"hello",path:"",source:nil,maxTokens:1024,stream:true)
         let claudeBody = try XCTUnwrap(JSONSerialization.jsonObject(with: claude.body) as? [String: Any])
         XCTAssertEqual(claude.url.path, "/v1/messages")

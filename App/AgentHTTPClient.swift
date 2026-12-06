@@ -5,7 +5,15 @@ final class AgentHTTPClient: NSObject, URLSessionTaskDelegate, @unchecked Sendab
     func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,completionHandler:@escaping @Sendable (URLRequest?) -> Void) {
         completionHandler(nil)
     }
-    func send(_ payload:AgentProtocol.Payload) async throws -> Data {
+    func complete(_ payload: AgentProtocol.Payload,
+                  onUpdate: @MainActor @Sendable (String) -> Void = { _ in }) async throws -> AgentProtocol.Completion {
+        if payload.streaming { return try await stream(payload, onUpdate: onUpdate) }
+        let data = try await send(payload)
+        try Task.checkCancellation()
+        return try AgentProtocol.completion(provider: payload.provider, data: data)
+    }
+
+    private func send(_ payload:AgentProtocol.Payload) async throws -> Data {
         var request = URLRequest(url: payload.url)
         request.httpMethod = "POST"
         request.httpBody = payload.body
@@ -35,7 +43,7 @@ final class AgentHTTPClient: NSObject, URLSessionTaskDelegate, @unchecked Sendab
         return data
     }
     /// No automatic retry: retries can duplicate provider cost.
-    func stream(_ payload:AgentProtocol.Payload,onUpdate:@MainActor @Sendable (String)->Void) async throws -> AgentStream.Result {
+    private func stream(_ payload:AgentProtocol.Payload,onUpdate:@MainActor @Sendable (String)->Void) async throws -> AgentProtocol.Completion {
         let session = makeSession(timeout: 90)
         defer{session.invalidateAndCancel()}
         var request=URLRequest(url:payload.url)

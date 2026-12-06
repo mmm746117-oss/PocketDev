@@ -23,6 +23,7 @@ struct AgentCompletionView:View {
     @State private var status=""
     @State private var task:Task<Void,Never>?
     @State private var received=0
+    @State private var usage: AgentProtocol.Usage?
     @State private var budget=1024
     var body:some View{
         NavigationStack{
@@ -62,6 +63,7 @@ struct AgentCompletionView:View {
                         Button("Discard",role:.cancel){self.suggestion=nil}
                     }
                 }
+                if let usage { Text(usage.summary).font(.caption).foregroundStyle(.secondary) }
                 if !status.isEmpty{Text(status).font(.caption).textSelection(.enabled)}
             }.navigationTitle("AI Code Completion")
             .toolbar{Button("Done"){task?.cancel();dismiss()}}
@@ -78,17 +80,16 @@ struct AgentCompletionView:View {
     private func run(){
         guard authorized,!busy else{return}
         let p=provider,url=endpoint,k=key,m=model,limit=budget,useStream=streaming
-        authorized=false;busy=true;received=0;suggestion=nil;status=""
+        authorized=false;busy=true;received=0;usage=nil;suggestion=nil;status=""
         task=Task{@MainActor in
             defer{busy=false}
             do{
                 let payload=try AgentProtocol.payload(provider:p,endpoint:url,key:k,model:m,mode:.explain,prompt:"Suggest a code insertion at the cursor.",path:"",source:nil,maxTokens:limit,stream:useStream,completionContext:context)
-                let response:String
-                if useStream{response=try await AgentHTTPClient().stream(payload,onUpdate:{received=$0.utf8.count}).text}
-                else{response=try AgentProtocol.text(provider:p,data:try await AgentHTTPClient().send(payload))}
+                let completion = try await AgentHTTPClient().complete(payload) { received = $0.utf8.count }
                 try Task.checkCancellation()
                 guard provider==p,endpoint==url,model==m,key==k else{throw CancellationError()}
-                suggestion=try AgentCompletion.parse(response)
+                usage = completion.usage
+                suggestion=try AgentCompletion.parse(completion.text)
             }catch{status=Task.isCancelled ? "Cancelled.":error.localizedDescription}
         }
     }

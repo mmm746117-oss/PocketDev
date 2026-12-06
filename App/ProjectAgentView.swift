@@ -25,6 +25,7 @@ struct ProjectAgentView:View {
     @State private var applying=false
     @State private var status=""
     @State private var received=0
+    @State private var usage: AgentProtocol.Usage?
     @State private var task:Task<Void,Never>?
     private var requestedPaths:[String]{newPaths.components(separatedBy:.newlines).filter{!$0.isEmpty}}
     var body:some View{
@@ -53,6 +54,7 @@ struct ProjectAgentView:View {
                 }.disabled(busy || applying)
                 if busy{ProgressView("Receiving proposal (\(received) bytes)");Button("Cancel",role:.cancel){task?.cancel()}}
                 if applying{ProgressView("Writing reviewed files…")}
+                if let usage { Text(usage.summary).font(.caption).foregroundStyle(.secondary) }
                 if !status.isEmpty{Text(status).font(.caption).textSelection(.enabled)}
                 if let plan{
                     Section("Review project proposal"){
@@ -95,20 +97,19 @@ struct ProjectAgentView:View {
     private func run(){
         guard authorized,!busy,!applying else{return}
         let base=root,refs=files,create=requestedPaths,q=prompt,p=provider,url=endpoint,k=key,m=model,t=tokens,useStream=streaming
-        invalidate();busy=true;received=0;status=""
+        invalidate();busy=true;received=0;usage=nil;status=""
         task=Task{@MainActor in
             defer{busy=false}
             do{
                 try await Task.detached(priority:.utility){try AgentProjectPlan.preflight(root:base,existing:refs,create:create)}.value
                 try Task.checkCancellation()
                 let payload=try AgentProtocol.payload(provider:p,endpoint:url,key:k,model:m,mode:.explain,prompt:q,path:"",source:nil,maxTokens:t,contextFiles:refs,stream:useStream,projectCreatePaths:create)
-                let response:String
-                if useStream{response=try await AgentHTTPClient().stream(payload,onUpdate:{received=$0.utf8.count}).text}
-                else{response=try AgentProtocol.text(provider:p,data:try await AgentHTTPClient().send(payload))}
+                let completion = try await AgentHTTPClient().complete(payload) { received = $0.utf8.count }
                 try Task.checkCancellation()
                 guard provider==p,endpoint==url,model==m,key==k,tokens==t,
                       useStream==streaming else{throw CancellationError()}
-                let result=try AgentProjectPlan.parse(response,existing:refs,create:create)
+                usage = completion.usage
+                let result=try AgentProjectPlan.parse(completion.text,existing:refs,create:create)
                 captured=refs;destinations=create;plan=result
             }catch{status=Task.isCancelled ? "Cancelled.":error.localizedDescription}
         }
