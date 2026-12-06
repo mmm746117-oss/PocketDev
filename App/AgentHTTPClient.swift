@@ -29,6 +29,44 @@ final class AgentHTTPClient: NSObject, URLSessionTaskDelegate, @unchecked Sendab
         }
         return data
     }
+    /// No automatic retry: retries can duplicate provider cost.
+    func stream(_ payload:AgentProtocol.Payload,onUpdate:@MainActor @Sendable (String)->Void) async throws -> AgentStream.Result {
+        let config=URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest=90
+        config.timeoutIntervalForResource=180
+        config.httpShouldSetCookies=false
+        config.urlCache=nil
+        config.urlCredentialStorage=nil
+        let session=URLSession(configuration:config,delegate:self,delegateQueue:nil)
+        defer{session.invalidateAndCancel()}
+        var request=URLRequest(url:payload.url)
+        request.httpMethod="POST";request.httpBody=payload.body
+        for (k,v) in payload.headers{request.setValue(v,forHTTPHeaderField:k)}
+        let (bytes,response)=try await session.bytes(for:request)
+        guard let http=response as? HTTPURLResponse else{throw AgentStream.Failure.malformed}
+        guard http.statusCode==200 else{throw HTTPFailure(status:http.statusCode)}
+        guard http.mimeType?.lowercased()=="text/event-stream" else{throw AgentStream.Failure.malformed}
+        guard http.expectedContentLength<=Int64(AgentStream.wireLimit) else{throw AgentStream.Failure.limit}
+        var parser=AgentStream()
+        var last=ProcessInfo.processInfo.systemUptime
+        var sentCount=0
+        for try await byte in bytes{
+            try Task.checkCancellation()
+            try parser.feed(byte)
+            if byte==10 || byte==13 {
+                let now=ProcessInfo.processInfo.systemUptime
+                if now-last>=0.08 && parser.text.utf8.count != sentCount{
+                    await onUpdate(parser.text)
+                    sentCount=parser.text.utf8.count;last=now
+                }
+                if parser.done{break}
+            }
+        }
+        try Task.checkCancellation()
+        let result=try parser.finish()
+        await onUpdate(result.text)
+        return result
+    }
     struct HTTPFailure: LocalizedError {
         let status:Int
         var errorDescription:String? { "Provider HTTP \(status). Check model, API key, quota and endpoint." }

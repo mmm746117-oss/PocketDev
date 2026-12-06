@@ -430,6 +430,16 @@ enum DiagnosticSuite {
             try require(result=="😀\r\n    cat\r\n    cat\r\nlast" && replaced=="dog cat dog","Line operation or selective replacement mismatch")
             return "Unicode line editing and nonadjacent occurrence replacement verified."
         })
+        results.append(await check("AI streaming response completion guard") {
+            var stream=AgentStream()
+            let wire="data: "+#"{"choices":[{"delta":{"content":"hello"},"finish_reason":"stop"}]}"#+"\n\ndata: [DONE]\n\n"
+            for byte in wire.utf8{try stream.feed(byte)}
+            let complete=try stream.finish()
+            var interrupted=AgentStream()
+            for byte in wire.components(separatedBy:"data: [DONE]").first!.utf8{try interrupted.feed(byte)}
+            try require(complete.text=="hello" && (try? interrupted.finish())==nil,"Streaming completion guard failure")
+            return "Final answer requires stop and DONE; incomplete streams cannot become proposals."
+        })
         return results
     }
 }

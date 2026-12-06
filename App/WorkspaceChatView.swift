@@ -2,6 +2,8 @@ import SwiftUI
 
 /// Docked chat: no autonomous actions; an exact snapshot is captured only at send.
 struct WorkspaceChatView:View {
+    let root:URL
+    let availablePaths:[String]
     let path:String?
     let source:String?
     let apply:(String,String,String)->Bool
@@ -11,6 +13,11 @@ struct WorkspaceChatView:View {
     @AppStorage("chatEndpoint") private var endpoint=AgentProtocol.Provider.compatible.defaultEndpoint
     @AppStorage("chatModel") private var model=""
     @AppStorage("chatTokens") private var tokens=8192
+    @AppStorage("chatStreaming") private var streaming=true
+    @State private var partial=""
+    @State private var usage:AgentStream.Usage?
+    @State private var attachments:[AgentContext.Snapshot]=[]
+    @State private var showAttachments=false
     @State private var key=""
     @State private var prompt=""
     @State private var turns:[AgentContext.Turn]=[]
@@ -34,8 +41,8 @@ struct WorkspaceChatView:View {
                 Spacer()
                 Button{settings=true}label:{Image(systemName:"gearshape").accessibilityLabel("AI settings")}.disabled(busy)
                 Menu {
-                    Button("Advanced multi-file agent"){advanced()}
-                    Button("Clear conversation",role:.destructive){turns=[];proposal=nil;captured=nil;status="";consent=false}.disabled(busy)
+                    Button("Advanced multi-file agent"){advanced()}.disabled(busy)
+                    Button("Clear conversation",role:.destructive){turns=[];proposal=nil;captured=nil;partial="";usage=nil;status="";consent=false}.disabled(busy)
                 }label:{Image(systemName:"ellipsis.circle")}
                 Button(action:close){Image(systemName:"xmark").accessibilityLabel("Close AI chat")}
             }.padding(10)
@@ -61,6 +68,14 @@ struct WorkspaceChatView:View {
                                 Button("Apply to editor"){if apply(captured.path,captured.text,proposal.replacement){self.proposal=nil;self.captured=nil;status="Applied. Save to write to disk."}else{status="Active file changed. Edit not applied.";reviewed=false}}.disabled(!reviewed || busy)
                             }.font(.footnote).padding(8)
                         }
+                        if busy && !partial.isEmpty {
+                            VStack(alignment:.leading,spacing:6){
+                                Text(edit ? "Receiving proposal (unverified)":"Assistant · streaming").font(.caption.bold())
+                                if !edit {Text(partial).font(.footnote).textSelection(.enabled)}
+                                else{Text("\(partial.utf8.count) bytes received").font(.caption)}
+                            }.frame(maxWidth:.infinity,alignment:.leading)
+                        }
+                        if let usage{Text("Provider usage: \(usage.input) input · \(usage.output) output tokens").font(.caption2).foregroundStyle(.secondary)}
                         if !status.isEmpty {Text(status).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)}
                         if busy{ProgressView("Requesting model…")}
                         Color.clear.frame(height:1).id("end")
@@ -74,6 +89,7 @@ struct WorkspaceChatView:View {
                 if includeFile,let path,let source {
                     Button("Review "+path+" (\(source.utf8.count) bytes)"){contextPreview=source;reviewContext=true}.font(.caption).lineLimit(2)
                 }
+                Button("Project context (\(attachments.count) files)",systemImage:"paperclip"){showAttachments=true}.font(.caption)
                 Toggle("Include recent conversation",isOn:$includeHistory).font(.caption)
                 TextEditor(text:$prompt).font(.body).frame(height:86).overlay(RoundedRectangle(cornerRadius:6).stroke(Color.secondary.opacity(0.25)))
                 Toggle("Authorize this request",isOn:$consent).font(.caption)
@@ -89,12 +105,17 @@ struct WorkspaceChatView:View {
         .onChange(of:prompt){_,_ in consent=false}
         .onChange(of:model){_,_ in consent=false;turns=[];proposal=nil;captured=nil}
         .onChange(of:tokens){_,_ in consent=false}
+        .onChange(of:streaming){_,_ in consent=false}
+        .onChange(of:attachments){_,_ in consent=false}
         .onChange(of:includeFile){_,_ in consent=false}
         .onChange(of:includeHistory){_,_ in consent=false}
         .onChange(of:path){_,_ in consent=false}
         .onChange(of:source){_,_ in consent=false}
         .onChange(of:reviewContext){_,v in if !v{contextPreview=""}}
-        .onDisappear{task?.cancel();key="";contextPreview=""}
+        .onDisappear{task?.cancel();key="";contextPreview="";partial=""}
+        .sheet(isPresented:$showAttachments){
+            ChatAttachmentsView(root:root,paths:availablePaths,activePath:includeFile ? path:nil,activeSource:includeFile ? source:nil,snapshots:$attachments)
+        }
         .sheet(isPresented:$reviewContext){NavigationStack{ScrollView{Text(contextPreview).font(.caption.monospaced()).textSelection(.enabled).padding()}.navigationTitle("Active file context").toolbar{Button("Done"){reviewContext=false}}}}
         .sheet(isPresented:$settings){
             NavigationStack {
@@ -104,6 +125,10 @@ struct WorkspaceChatView:View {
                     TextField("HTTPS endpoint",text:$endpoint).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(provider != .compatible).onChange(of:endpoint){_,_ in key="";turns=[];proposal=nil;captured=nil;consent=false}
                     SecureField("API key",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled().onChange(of:key){_,_ in consent=false}
                     TextField("Model identifier",text:$model).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    if provider == .compatible {
+                        Toggle("Stream responses",isOn:$streaming)
+                        Text("Compatible Chat Completions endpoints only. Disable streaming for models without SSE support.").font(.caption)
+                    }
                     Picker("Output tokens",selection:$tokens){ForEach([2048,4096,8192,16384,32768],id:\.self){Text(String($0)).tag($0)}}
                     Button("Load saved key"){credential(0)}
                     Button("Save key to Keychain"){credential(1)}.disabled(key.isEmpty)
@@ -127,14 +152,21 @@ struct WorkspaceChatView:View {
         let q=prompt,p=provider,url=endpoint,k=key,m=model,limit=tokens,mode:AgentProtocol.Mode=edit ? .edit:.explain
         let snapshot:AgentContext.Snapshot? = includeFile && path != nil && source != nil ? .init(path:path!,text:source!):nil
         let history=includeHistory ? AgentContext.boundedHistory(turns):[]
-        consent=false;busy=true;status="";proposal=nil;captured=nil;reviewed=false
+        let refs=attachments,useStream=streaming && p == .compatible
+        consent=false;busy=true;status="";proposal=nil;captured=nil;reviewed=false;partial="";usage=nil
         task=Task{@MainActor in
-            defer{busy=false}
+            defer{busy=false;partial=""}
             do {
-                let payload=try AgentProtocol.payload(provider:p,endpoint:url,key:k,model:m,mode:mode,prompt:q,path:snapshot?.path ?? "",source:snapshot?.text,maxTokens:limit,history:history)
-                let data=try await AgentHTTPClient().send(payload)
+                let payload=try AgentProtocol.payload(provider:p,endpoint:url,key:k,model:m,mode:mode,prompt:q,path:snapshot?.path ?? "",source:snapshot?.text,maxTokens:limit,contextFiles:refs,history:history,stream:useStream)
+                let text:String
+                if useStream {
+                    let result=try await AgentHTTPClient().stream(payload,onUpdate:{value in partial=value})
+                    text=result.text;usage=result.usage
+                }else{
+                    let data=try await AgentHTTPClient().send(payload)
+                    text=try AgentProtocol.text(provider:p,data:data)
+                }
                 try Task.checkCancellation()
-                let text=try AgentProtocol.text(provider:p,data:data)
                 if mode == .edit {
                     let next=try AgentProtocol.proposal(text)
                     proposal=next;captured=snapshot

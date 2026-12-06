@@ -60,7 +60,8 @@ enum AgentProtocol {
         }
     }
     static func payload(provider:Provider,endpoint input:String,key:String,model:String,mode:Mode,
-                        prompt:String,path:String,source:String?,maxTokens:Int, contextFiles:[AgentContext.Snapshot] = [], history:[AgentContext.Turn] = [], diagnosticSummary:String? = nil) throws -> Payload {
+                        prompt:String,path:String,source:String?,maxTokens:Int, contextFiles:[AgentContext.Snapshot] = [], history:[AgentContext.Turn] = [], diagnosticSummary:String? = nil, stream:Bool = false) throws -> Payload {
+        guard !stream || provider == .compatible else { throw Failure.response }
         guard (8...512).contains(key.utf8.count), key.utf8.allSatisfy({(33...126).contains($0)}) else { throw Failure.credential }
         guard (256...32768).contains(maxTokens), !prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
               prompt.utf8.count <= 16384, path.utf8.count <= 1024, (source?.utf8.count ?? 0) <= 65536 else { throw Failure.limit }
@@ -92,7 +93,8 @@ enum AgentProtocol {
         switch provider {
         case .compatible:
             headers["Authorization"] = "Bearer " + key
-            body = ["model":model,"max_tokens":maxTokens,"stream":false,"messages":[["role":"system","content":system],["role":"user","content":user]]]
+            if stream { headers["Accept"]="text/event-stream" }
+            body = ["model":model,"max_tokens":maxTokens,"stream":stream,"messages":[["role":"system","content":system],["role":"user","content":user]]]
         case .anthropic:
             headers["x-api-key"] = key
             headers["anthropic-version"] = "2023-06-01"

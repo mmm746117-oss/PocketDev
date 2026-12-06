@@ -667,7 +667,7 @@ struct WorkspaceView: View {
         else {showChat.toggle()}
     }
     private var chatPane:some View {
-        WorkspaceChatView(path:loaded.map{relativeName($0)},source:loaded != nil && loaded==selected && !preview && loaded?.pathExtension.lowercased() != "wasm" ? source:nil,
+        WorkspaceChatView(root:root,availablePaths:files.map{relativeName($0)},path:loaded.map{relativeName($0)},source:loaded != nil && loaded==selected && !preview && loaded?.pathExtension.lowercased() != "wasm" ? source:nil,
                           apply:{path,before,replacement in
             guard let loaded,selected==loaded,loaded.pathExtension.lowercased() != "wasm",relativeName(loaded)==path,
                   (try? AgentProtocol.validateEdit(expected:before,current:source,replacement:replacement)) != nil else {return false}
