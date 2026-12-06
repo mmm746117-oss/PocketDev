@@ -58,13 +58,13 @@ enum WorkspaceFiles {
         visit("")
         return result
     }
-    private static func components(_ path:String)throws->[String] {
+    static func components(_ path:String)throws->[String] {
         let parts=path.split(separator:"/",omittingEmptySubsequences:false).map(String.init)
         guard path.utf8.count<=2048,!parts.isEmpty,parts.count<=64,
               parts.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") && !$0.contains("\\") && !$0.unicodeScalars.contains(where:{CharacterSet.controlCharacters.contains($0)}) }) else { throw CocoaError(.fileWriteInvalidFileName) }
         return parts
     }
-    private static func existing(root:URL,path:String,directory:Bool)throws->URL {
+    static func existing(root:URL,path:String,directory:Bool)throws->URL {
         let base=root.resolvingSymlinksInPath().standardizedFileURL
         var item=base
         let parts=try components(path)

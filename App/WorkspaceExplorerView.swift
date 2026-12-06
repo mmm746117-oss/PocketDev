@@ -55,7 +55,7 @@ struct WorkspaceExplorerView:View {
                             Button("New folder here",systemImage:"folder.badge.plus"){expanded.insert(item.path);create(item.path,true)}
                         } else { Button("Rename",systemImage:"pencil"){rename(item.path)} }
                         Button("Copy relative path",systemImage:"doc.on.doc"){UIPasteboard.general.string=item.path}
-                        Button(item.directory ? "Remove empty folder":"Delete file",systemImage:"trash",role:.destructive){remove(item)}
+                        Button(item.directory ? "Move empty folder to Trash":"Move file to Trash",systemImage:"trash",role:.destructive){remove(item)}
                     }
                 }
             }.listStyle(.plain)

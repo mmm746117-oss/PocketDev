@@ -78,6 +78,8 @@ struct WorkspaceView: View {
     @State private var showRename=false
     @State private var deleteEntry:WorkspaceFiles.Entry?
     @State private var showDelete=false
+    @State private var showTrash = false
+    @State private var trashStorage: URL?
     @State private var selected: URL?
     @State private var source = ""
     @State private var name = ""
@@ -144,6 +146,7 @@ struct WorkspaceView: View {
                 Menu {
                     Button("Switch project",systemImage:"folder"){showProjects=true}
                     Button("Import file",systemImage:"square.and.arrow.down"){showImport=true}
+                    Button("Project Trash", systemImage: "trash") { openTrash() }
                 } label:{Image(systemName:"folder.badge.gearshape").accessibilityLabel("Project management")}
                 Button { showQuickOpen = true } label: { Image(systemName:"doc.text.magnifyingglass").accessibilityLabel("Quick Open") }.keyboardShortcut("p",modifiers:.command)
                 Button { if save() { showSearch = true } } label: { Image(systemName: "magnifyingglass").accessibilityLabel("Search workspace") }
@@ -223,6 +226,18 @@ struct WorkspaceView: View {
             Button("Go"){if let line=Int(lineInput),let offset=EditorFind.lineOffset(source,line:line){preview=false;editorJump=EditorJump(line:line,offset:offset)}else{error="Line does not exist."}}
             Button("Cancel",role:.cancel){}
         }
+        .sheet(isPresented: $showTrash) {
+            if let trashStorage {
+                WorkspaceTrashView(storage: trashStorage, restore: { entry in
+                    try mutateTrash {
+                        try WorkspaceTrash.restore(entry, root: root, storage: trashStorage)
+                        refresh()
+                    }
+                }, purge: { entry in
+                    try mutateTrash { try WorkspaceTrash.purge(entry, storage: trashStorage) }
+                })
+            }
+        }
         .sheet(isPresented:$showProjects){ProjectLibraryView(documents:documents,current:projectName,open:openProject)}
         .sheet(isPresented:$showPalette,onDismiss:{let action=pendingPaletteAction;pendingPaletteAction=nil;action?.perform()}){CommandPaletteView(actions:commands,select:{pendingPaletteAction=$0;showPalette=false})}
         .fileImporter(isPresented:$showImport,allowedContentTypes:[.item]){result in
@@ -253,10 +268,10 @@ struct WorkspaceView: View {
             Button("Rename"){renameSelected()}
             Button("Cancel",role:.cancel){}
         }
-        .confirmationDialog("Delete \(deleteEntry?.path ?? "item")?",isPresented:$showDelete,titleVisibility:.visible){
-            Button("Delete",role:.destructive){deleteSelected()}
+        .confirmationDialog("Move \(deleteEntry?.path ?? "item") to Trash?",isPresented:$showDelete,titleVisibility:.visible){
+            Button("Move to Trash",role:.destructive){deleteSelected()}
             Button("Cancel",role:.cancel){}
-        } message:{Text("This removes the file or empty folder from your workspace. This cannot be undone.")}
+        } message:{Text("Restore files and empty folders from Project Trash.")}
         #if NATIVE_GIT
         .sheet(isPresented: $showGit) {
             SourceControlView(root: root, selectedPath: selected.map { relativeName($0) }, beforeRun: { save() }, afterSwitch: { selected = nil; loaded = nil; original = ""; source = ""; tabs=[]; clearSplit(); refresh() })
@@ -659,6 +674,7 @@ struct WorkspaceView: View {
             .init("New folder","folder.badge.plus"){prepareCreate("",true)},
             .init("Switch project","folder"){showProjects=true},
             .init("Import file from Files","square.and.arrow.down"){showImport=true},
+            .init("Project Trash", "trash"){openTrash()},
             .init("Search workspace","magnifyingglass"){if save(){showSearch=true}},
             .init("Replace in workspace","arrow.left.arrow.right"){if save(){showWorkspaceReplace=true}},
             .init("Workspace symbols","list.bullet"){if save(){showSymbols=true}},
@@ -764,13 +780,32 @@ struct WorkspaceView: View {
         guard let lease=RuntimeGate.shared.acquire() else{error="Another runtime is busy.";return}
         defer{RuntimeGate.shared.release(lease)}
         do {
-            try WorkspaceFiles.removeEntry(root:root,path:item.path,directory:item.directory)
+            let storage = try WorkspaceTrash.location(project: projectName)
+            try WorkspaceTrash.move(root: root, storage: storage, path: item.path, directory: item.directory)
             let file=root.appendingPathComponent(item.path)
             tabs.removeAll{$0==file}
             if splitFile==file{clearSplit()}
             if selected==file{selected=tabs.last}
             refresh()
-        }catch{self.error=item.directory ? "Could not remove folder. Only empty folders can be removed.":error.localizedDescription}
+        }catch{self.error=error.localizedDescription}
+    }
+    private func openTrash() {
+        do {
+            trashStorage = try WorkspaceTrash.location(project: projectName)
+            showTrash = true
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+    private func mutateTrash(_ operation: () throws -> Void) throws {
+        guard save() else {
+            throw ProjectLibrary.Failure(message: "Save both editors before changing the workspace.")
+        }
+        guard let lease = RuntimeGate.shared.acquire() else {
+            throw ProjectLibrary.Failure(message: "Another runtime is busy.")
+        }
+        defer { RuntimeGate.shared.release(lease) }
+        try operation()
     }
     private func relativeName(_ file: URL) -> String {
         let base = root.resolvingSymlinksInPath().standardizedFileURL.path + "/"

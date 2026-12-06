@@ -452,6 +452,21 @@ enum DiagnosticSuite {
             try require(catalog.models == ["org/coder"] && !catalog.limited, "Model catalog parsing mismatch")
             return "Model metadata request and response verified using an offline fixture."
         })
+        results.append(await check("Workspace Trash recovery") {
+            let project = root.appendingPathComponent("trash-fixture-project", isDirectory: true)
+            let storage = root.appendingPathComponent("trash-fixture-storage", isDirectory: true)
+            try FileManager.default.createDirectory(at: project, withIntermediateDirectories: false)
+            let file = try WorkspaceFiles.create(root: project, path: "data.bin")
+            let expected = Data([0, 255, 1])
+            try expected.write(to: file)
+            let entry = try WorkspaceTrash.move(root: project, storage: storage, path: "data.bin", directory: false)
+            let listing = try WorkspaceTrash.list(storage: storage)
+            try require(!FileManager.default.fileExists(atPath: file.path) && listing.entries == [entry], "Trash did not retain the item.")
+            try WorkspaceTrash.restore(entry, root: project, storage: storage)
+            let restored = try Data(contentsOf: file)
+            try require(restored == expected, "Restored bytes differ.")
+            return "Disposable binary file moved to Trash and restored byte-for-byte."
+        })
         return results
     }
 }
