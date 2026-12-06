@@ -93,6 +93,7 @@ struct WorkspaceView: View {
     @State private var showLiveIntelligence = false
     @State private var showAgent = false
     @State private var showProjectAgent=false
+    @State private var showAgentTasks=false
     @State private var completionRequest:AgentCompletionRequest?
     @State private var showRemote = false
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
@@ -292,6 +293,9 @@ struct WorkspaceView: View {
                 }catch{return false}
             })
         }
+        .sheet(isPresented:$showAgentTasks){
+            AgentTaskView(root:root,paths:files.map{relativeName($0)},beforeRun:{save()},afterRun:{refresh();indexRevision=UUID()})
+        }
         .sheet(isPresented:$showProjectAgent){
             ProjectAgentView(root:root,paths:files.map{relativeName($0)},apply:applyProjectAgent)
         }
@@ -475,6 +479,7 @@ struct WorkspaceView: View {
                             Button("Remote execution…") { showRemote = true }.disabled(loaded != selected || preview || RemoteRunProtocol.Language.detect(relativeName(selected)) == nil)
                             Button("Open AI Chat…") { if horizontalSizeClass == .compact || detailWidth<490 {showCompactChat=true}else{showChat=true} }
                             Button("Project Agent — create and edit files"){if save(){showProjectAgent=true}}
+                            Button("AI verification tasks"){if save(){showAgentTasks=true}}
                             Button("Advanced Coding Agent…") { if saveSplit(){clearSplit();showAgent = true} }.disabled(loaded != selected || preview || selected.pathExtension.lowercased() == "wasm")
                             Button("Workspace symbols") { if save() { showSymbols = true } }
                         }
@@ -660,6 +665,7 @@ struct WorkspaceView: View {
             .init("Toggle terminal","terminal"){showCommands.toggle()},
             .init("Toggle AI chat","sparkles","⇧⌘I"){toggleChat()},
             .init("Project Agent — create and edit files","wand.and.stars"){if save(){showProjectAgent=true}},
+            .init("AI verification tasks","checklist"){if save(){showAgentTasks=true}},
             .init("Run diagnostics","stethoscope"){if save(){showDiagnostics=true}},
             .init("Refresh explorer","arrow.clockwise"){refresh()},
             .init("Editor settings","gearshape"){showEditorSettings=true},
