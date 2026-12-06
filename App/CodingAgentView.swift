@@ -136,7 +136,7 @@ struct CodingAgentView: View {
                         ForEach((try? AgentEditBatch.entries(plan,allowed:batchAllowed)) ?? []) { entry in
                             VStack(alignment:.leading,spacing:8) {
                                 Text(entry.id).font(.headline)
-                                Text(AgentProtocol.preview(before:entry.before.text,after:entry.after.replacement)).font(.caption.monospaced()).textSelection(.enabled)
+                                Text(AgentDiff.preview(before:entry.before.text,after:entry.after.replacement)).font(.caption.monospaced()).textSelection(.enabled)
                                 DisclosureGroup("Original snapshot (recovery)") {
                                     Text(entry.before.text).font(.caption.monospaced()).textSelection(.enabled)
                                 }
@@ -162,7 +162,7 @@ struct CodingAgentView: View {
                 if let proposed {
                     Section("Review proposed file") {
                         Text(proposed.explanation).textSelection(.enabled)
-                        Text(AgentProtocol.preview(before:source,after:proposed.replacement)).font(.caption.monospaced()).textSelection(.enabled)
+                        Text(AgentDiff.preview(before:source,after:proposed.replacement)).font(.caption.monospaced()).textSelection(.enabled)
                         Toggle("Show complete proposed file",isOn:$showFull)
                             .onChange(of:showFull) { _,_ in approve = false }
                         if showFull { Text(proposed.replacement.isEmpty ? "(empty file)" : proposed.replacement).font(.caption.monospaced()).textSelection(.enabled) }

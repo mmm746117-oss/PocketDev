@@ -59,7 +59,7 @@ struct ProjectAgentView:View {
                         ForEach(plan.changes){change in
                             DisclosureGroup((destinations.contains(change.path) ? "Create ":"Edit ")+change.path){
                                 if let old=captured.first(where:{$0.path==change.path}){
-                                    Text(AgentProtocol.preview(before:old.text,after:change.replacement)).font(.caption.monospaced()).textSelection(.enabled)
+                                    Text(AgentDiff.preview(before:old.text,after:change.replacement)).font(.caption.monospaced()).textSelection(.enabled)
                                     DisclosureGroup("Original snapshot"){Text(old.text).font(.caption.monospaced()).textSelection(.enabled)}
                                 }
                                 Text(change.replacement.isEmpty ? "(empty file)":change.replacement).font(.caption.monospaced()).textSelection(.enabled)
@@ -73,7 +73,7 @@ struct ProjectAgentView:View {
             }.navigationTitle("Project Agent")
             .toolbar{Button("Done"){task?.cancel();dismiss()}.disabled(applying)}
             .interactiveDismissDisabled(applying)
-            .sheet(isPresented:$showFiles){ChatAttachmentsView(root:root,paths:paths,activePath:nil,activeSource:nil,snapshots:$files)}
+            .sheet(isPresented:$showFiles){ChatAttachmentsView(root:root,paths:paths,activePath:nil,activeSource:nil,snapshots:$files,taskPrompt:prompt)}
             .confirmationDialog("Write selected project files?",isPresented:$confirm,titleVisibility:.visible){
                 Button("Apply reviewed changes",role:.destructive){perform()}
                 Button("Cancel",role:.cancel){}

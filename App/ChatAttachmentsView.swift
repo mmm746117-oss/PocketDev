@@ -7,6 +7,12 @@ struct ChatAttachmentsView:View {
     let activePath:String?
     let activeSource:String?
     @Binding var snapshots:[AgentContext.Snapshot]
+    var taskPrompt:String=""
+    @State private var searchPrompt=""
+    @State private var suggestions:[AgentRetrieval.Suggestion]=[]
+    @State private var scanning=false
+    @State private var scanTask:Task<Void,Never>?
+    @State private var scanStatus=""
     @Environment(\.dismiss) private var dismiss
     @State private var query=""
     @State private var preview:AgentContext.Snapshot?
@@ -36,16 +42,54 @@ struct ChatAttachmentsView:View {
                         Button("Discard preview"){self.preview=nil}
                     }.disabled(busy)
                 }
+                Section("Suggested context — local scan"){
+                    TextField("Describe the task or search keywords",text:$searchPrompt,axis:.vertical)
+                    Button("Find relevant files"){suggest()}.disabled(scanning || busy || AgentRetrieval.terms(searchPrompt).isEmpty)
+                    if scanning{
+                        ProgressView("Ranking saved files…")
+                        Button("Cancel scan",role:.cancel){scanTask?.cancel()}
+                    }
+                    if !scanStatus.isEmpty{Text(scanStatus).font(.caption)}
+                    ForEach(suggestions){item in
+                        Button{read(item.path)}label:{
+                            VStack(alignment:.leading){
+                                Text(item.path)
+                                Text("Matches: "+item.matched.joined(separator:", ")).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }.disabled(busy || scanning || snapshots.contains{$0.path==item.path})
+                    }
+                    Text("Keyword and path ranking only. Suggestions are not attached or uploaded automatically. Review the saved file before attaching.").font(.caption)
+                }
                 Section("Find project files"){
                     TextField("Filter file paths",text:$query).autocorrectionDisabled().textInputAutocapitalization(.never)
                     ForEach(candidates,id:\.self){path in
-                        Button(path){read(path)}.disabled(busy || snapshots.contains{$0.path==path})
+                        Button(path){read(path)}.disabled(busy || scanning || snapshots.contains{$0.path==path})
                     }
                 }
                 if busy{ProgressView()}
                 if !status.isEmpty{Text(status).font(.caption)}
                 Text("Saved file contents only. Attachments are read-only for the chat edit mode. Review each snapshot; filename filtering is not a secret scanner. They are sent only when you authorize the request.").font(.caption)
-            }.navigationTitle("Project Context").toolbar{Button("Done"){dismiss()}}
+            }.navigationTitle("Project Context").toolbar{Button("Done"){scanTask?.cancel();dismiss()}}
+            .onAppear{if searchPrompt.isEmpty{searchPrompt=taskPrompt}}
+            .onDisappear{scanTask?.cancel()}
+            .onChange(of:searchPrompt){_,_ in scanTask?.cancel();suggestions=[];scanStatus=""}
+        }
+    }
+    private func suggest(){
+        guard !scanning,!busy else{return}
+        let base=root,all=paths,prompt=searchPrompt
+        let excluded=Set(snapshots.map(\.path)+(activePath.map{[$0]} ?? []))
+        scanning=true;suggestions=[];scanStatus=""
+        scanTask=Task{@MainActor in
+            defer{scanning=false}
+            let work=Task.detached(priority:.utility){try AgentRetrieval.suggest(root:base,paths:all,prompt:prompt,excluded:excluded)}
+            do{
+                let result=try await withTaskCancellationHandler{try await work.value}onCancel:{work.cancel()}
+                try Task.checkCancellation()
+                guard prompt==searchPrompt else{return}
+                suggestions=result.suggestions
+                scanStatus="\(result.scanned) scanned · \(result.skipped) unreadable/skipped"+(result.limited ? " · Bounded partial scan":"")+(result.suggestions.isEmpty ? " · No relevant files found":"")
+            }catch{if prompt==searchPrompt{scanStatus=Task.isCancelled ? "Scan cancelled.":error.localizedDescription}}
         }
     }
     private func read(_ path:String){

@@ -63,7 +63,7 @@ struct WorkspaceChatView:View {
                             VStack(alignment:.leading,spacing:8){
                                 Text("Review: "+captured.path).font(.headline)
                                 Text(proposal.explanation)
-                                Text(AgentProtocol.preview(before:captured.text,after:proposal.replacement)).font(.caption.monospaced()).textSelection(.enabled)
+                                Text(AgentDiff.preview(before:captured.text,after:proposal.replacement)).font(.caption.monospaced()).textSelection(.enabled)
                                 DisclosureGroup("Full replacement"){Text(proposal.replacement).font(.caption.monospaced()).textSelection(.enabled);Toggle("Reviewed complete file",isOn:$reviewed)}
                                 Button("Apply to editor"){if apply(captured.path,captured.text,proposal.replacement){self.proposal=nil;self.captured=nil;status="Applied. Save to write to disk."}else{status="Active file changed. Edit not applied.";reviewed=false}}.disabled(!reviewed || busy)
                             }.font(.footnote).padding(8)
@@ -114,7 +114,7 @@ struct WorkspaceChatView:View {
         .onChange(of:reviewContext){_,v in if !v{contextPreview=""}}
         .onDisappear{task?.cancel();key="";contextPreview="";partial=""}
         .sheet(isPresented:$showAttachments){
-            ChatAttachmentsView(root:root,paths:availablePaths,activePath:includeFile ? path:nil,activeSource:includeFile ? source:nil,snapshots:$attachments)
+            ChatAttachmentsView(root:root,paths:availablePaths,activePath:includeFile ? path:nil,activeSource:includeFile ? source:nil,snapshots:$attachments,taskPrompt:prompt)
         }
         .sheet(isPresented:$reviewContext){NavigationStack{ScrollView{Text(contextPreview).font(.caption.monospaced()).textSelection(.enabled).padding()}.navigationTitle("Active file context").toolbar{Button("Done"){reviewContext=false}}}}
         .sheet(isPresented:$settings){
