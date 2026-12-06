@@ -9,6 +9,11 @@ struct EditorPreferencesView:View {
     @AppStorage("editorPageGuide") private var pageGuide=false
     @AppStorage("editorIndentWidth") private var indent=4
     @AppStorage("editorKeyStrip") private var keys=true
+    @AppStorage("editorOverview") private var overview=false
+    @AppStorage("editorSyntaxPalette") private var palette="default"
+    @AppStorage("editorKeywordHex") private var keyword=""
+    @AppStorage("editorStringHex") private var string=""
+    @AppStorage("editorCommentHex") private var comment=""
     var body:some View {
         NavigationStack {
             Form {
@@ -18,7 +23,7 @@ struct EditorPreferencesView:View {
                     Text("Dark").tag("dark")
                 }
                 Section("Editor"){
-                    LabeledContent("Font size (basic editor)",value:String(Int(fontSize)))
+                    LabeledContent("Font size",value:String(Int(fontSize)))
                     Slider(value:$fontSize,in:11...24,step:1)
                     Toggle("Wrap long lines (Runestone)",isOn:$wrap)
                     Toggle("Line numbers (Runestone)",isOn:$lineNumbers)
@@ -27,11 +32,26 @@ struct EditorPreferencesView:View {
                         ForEach([2,4,8],id:\.self){Text("\($0) spaces").tag($0)}
                     }
                     Toggle("Coding key strip",isOn:$keys)
+                    Toggle("Code overview (wide editor)",isOn:$overview)
+                }
+                Section("Runestone syntax colors"){
+                    Picker("Palette",selection:$palette){
+                        Text("Default").tag("default")
+                        Text("Ocean").tag("ocean")
+                        Text("Violet").tag("violet")
+                        Text("Custom").tag("custom")
+                    }
+                    if palette=="custom"{
+                        TextField("Keyword hex (e.g. #8755CC)",text:$keyword).autocorrectionDisabled().textInputAutocapitalization(.never)
+                        TextField("String hex",text:$string).autocorrectionDisabled().textInputAutocapitalization(.never)
+                        TextField("Comment hex",text:$comment).autocorrectionDisabled().textInputAutocapitalization(.never)
+                        Text("Use six hexadecimal digits; invalid or empty values fall back to the default. Custom colors are the same in both appearances.").font(.caption)
+                    }
                 }
                 Section("Preview"){
                     Text("def hello():\n    print(\"Hello, PocketDev\")").font(.system(size:CGFloat(fontSize),design:.monospaced))
                 }
-                Button("Restore defaults"){appearance="system";fontSize=15;wrap=true;lineNumbers=true;pageGuide=false;indent=4;keys=true}
+                Button("Restore defaults"){appearance="system";fontSize=15;wrap=true;lineNumbers=true;pageGuide=false;indent=4;keys=true;overview=false;palette="default";keyword="";string="";comment=""}
             }.navigationTitle("Editor Settings").toolbar{Button("Done"){dismiss()}}
         }
     }

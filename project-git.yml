@@ -53,6 +53,56 @@ targets:
         product: TreeSitterCSSRunestone
       - package: TreeSitterLanguages
         product: TreeSitterJSONRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterAstroRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterBashRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterCSharpRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterElixirRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterElmRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterGoRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterHaskellRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterJavaRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterJSON5Runestone
+      - package: TreeSitterLanguages
+        product: TreeSitterJuliaRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterLaTeXRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterLuaRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterMarkdownRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterOCamlRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterPerlRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterPHPRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterRRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterRubyRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterSCSSRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterSQLRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterSvelteRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterTOMLRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterTSXRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterTypeScriptRunestone
+      - package: TreeSitterLanguages
+        product: TreeSitterYAMLRunestone
       - package: SwiftTerm
       - package: NativeRuntime
         product: PocketDevRuntimeArtifacts

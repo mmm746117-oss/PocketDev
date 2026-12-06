@@ -9,6 +9,31 @@ import TreeSitterCPPRunestone
 import TreeSitterHTMLRunestone
 import TreeSitterCSSRunestone
 import TreeSitterJSONRunestone
+import TreeSitterAstroRunestone
+import TreeSitterBashRunestone
+import TreeSitterCSharpRunestone
+import TreeSitterElixirRunestone
+import TreeSitterElmRunestone
+import TreeSitterGoRunestone
+import TreeSitterHaskellRunestone
+import TreeSitterJavaRunestone
+import TreeSitterJSON5Runestone
+import TreeSitterJuliaRunestone
+import TreeSitterLaTeXRunestone
+import TreeSitterLuaRunestone
+import TreeSitterMarkdownRunestone
+import TreeSitterOCamlRunestone
+import TreeSitterPerlRunestone
+import TreeSitterPHPRunestone
+import TreeSitterRRunestone
+import TreeSitterRubyRunestone
+import TreeSitterSCSSRunestone
+import TreeSitterSQLRunestone
+import TreeSitterSvelteRunestone
+import TreeSitterTOMLRunestone
+import TreeSitterTSXRunestone
+import TreeSitterTypeScriptRunestone
+import TreeSitterYAMLRunestone
 
 struct CodeEditor: UIViewRepresentable {
     @Binding var text: String
@@ -21,8 +46,16 @@ struct CodeEditor: UIViewRepresentable {
     var wrap=true
     var lineNumbers=true
     var pageGuide=false
+    var fontSize=15.0
+    var syntaxPalette="default"
+    var keywordHex=""
+    var stringHex=""
+    var commentHex=""
+    private var themeKey:String { "\(fontSize)|\(syntaxPalette)|\(keywordHex)|\(stringHex)|\(commentHex)" }
+    private func makeTheme()->PocketDevEditorTheme { PocketDevEditorTheme(size:fontSize,palette:syntaxPalette,keyword:keywordHex,string:stringHex,comment:commentHex) }
     private var grammar: TreeSitterLanguage? {
-        switch language {
+        let syntax=relativePath.isEmpty ? (EditorSyntax(rawValue:language.rawValue) ?? .plain):EditorSyntax.detect(relativePath)
+        switch syntax {
         case .python: return .python
         case .javascript: return .javaScript
         case .swift: return .swift
@@ -32,6 +65,31 @@ struct CodeEditor: UIViewRepresentable {
         case .html: return .html
         case .css: return .css
         case .json: return .json
+        case .astro: return .astro
+        case .bash: return .bash
+        case .csharp: return .cSharp
+        case .elixir: return .elixir
+        case .elm: return .elm
+        case .go: return .go
+        case .haskell: return .haskell
+        case .java: return .java
+        case .json5: return .json5
+        case .julia: return .julia
+        case .latex: return .latex
+        case .lua: return .lua
+        case .markdown: return .markdown
+        case .ocaml: return .ocaml
+        case .perl: return .perl
+        case .php: return .php
+        case .r: return .r
+        case .ruby: return .ruby
+        case .scss: return .scss
+        case .sql: return .sql
+        case .svelte: return .svelte
+        case .toml: return .toml
+        case .tsx: return .tsx
+        case .typescript: return .typeScript
+        case .yaml: return .yaml
         case .plain: return nil
         }
     }
@@ -40,9 +98,11 @@ struct CodeEditor: UIViewRepresentable {
         let container = CompletionHost()
         container.clipsToBounds = true
         let view = CompletionTextView(frame: .zero)
+        let theme=makeTheme()
+        context.coordinator.appliedThemeKey=themeKey
         if let grammar {
-            view.setState(TextViewState(text: text, theme: DefaultTheme(), language: grammar))
-        } else { view.text = text }
+            view.setState(TextViewState(text: text, theme: theme, language: grammar))
+        } else { view.theme=theme;view.text = text }
         // DefaultTheme uses appearance-sensitive foreground colors. Keep the canvas in the same appearance.
         view.backgroundColor = .systemBackground
         view.showLineNumbers = lineNumbers
@@ -73,6 +133,9 @@ struct CodeEditor: UIViewRepresentable {
     func updateUIView(_ container: UIView, context: Context) {
         guard let view = context.coordinator.activeView else { return }
         context.coordinator.parent = self
+        if context.coordinator.appliedThemeKey != themeKey {
+            view.theme=makeTheme();context.coordinator.appliedThemeKey=themeKey
+        }
         if view.showLineNumbers != lineNumbers {view.showLineNumbers=lineNumbers}
         if view.isLineWrappingEnabled != wrap {view.isLineWrappingEnabled=wrap}
         if view.showPageGuide != pageGuide {view.showPageGuide=pageGuide}
@@ -121,6 +184,7 @@ struct CodeEditor: UIViewRepresentable {
     }
     final class Coordinator: NSObject, TextViewDelegate {
         var parent: CodeEditor
+        var appliedThemeKey=""
         weak var activeView: Runestone.TextView?
         weak var host: UIView?
         private var task: Task<Void, Never>?

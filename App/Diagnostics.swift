@@ -415,6 +415,11 @@ enum DiagnosticSuite {
             try require(actual=="dog dog scatter" && other=="cat" && restored.tabs==["b.py"] && restored.active==nil,"Replacement or tab restoration mismatch")
             return "Selective replacement and missing-path-safe session restoration verified."
         })
+        results.append(await check("Editor syntax detection and sampled overview") {
+            let map=try EditorOverview.build("😀\r\n    abc\n\tfoo\n")
+            try require(EditorSyntax.allCases.count-1==34 && EditorSyntax.detect("src/main.TSX") == .tsx && map.lineCount==4 && map.rows.map(\.indent)==[0,4,4] && map.line(at:1)==4,"Syntax mode or overview mismatch")
+            return "34 syntax mode mappings and Unicode line overview verified; native grammar rendering is a manual UI check."
+        })
         return results
     }
 }

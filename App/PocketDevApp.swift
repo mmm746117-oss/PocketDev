@@ -34,6 +34,11 @@ struct WorkspaceView: View {
     @AppStorage("editorLineNumbers") private var editorLineNumbers=true
     @AppStorage("editorPageGuide") private var editorPageGuide=false
     @AppStorage("editorIndentWidth") private var editorIndentWidth=4
+    @AppStorage("editorOverview") private var editorOverview=false
+    @AppStorage("editorSyntaxPalette") private var editorSyntaxPalette="default"
+    @AppStorage("editorKeywordHex") private var editorKeywordHex=""
+    @AppStorage("editorStringHex") private var editorStringHex=""
+    @AppStorage("editorCommentHex") private var editorCommentHex=""
     @State private var showFind=false
     @State private var showWorkspaceReplace=false
     @SceneStorage("projectEditorSessionsV1") private var sessionJSON="[]"
@@ -435,6 +440,7 @@ struct WorkspaceView: View {
                             Toggle("Continue indentation", isOn: $smartIndent)
                             Toggle("Pair brackets", isOn: $pairBrackets)
                             Toggle("Coding keys",isOn:$showKeyStrip)
+                            Toggle("Code overview",isOn:$editorOverview)
                             Button("Editor settings"){showEditorSettings=true}
                             Button("Insert snippet"){openSnippets()}.disabled(loaded != selected || preview || selected.pathExtension.lowercased()=="wasm")
                             if selected.pathExtension.lowercased()=="json"{Button("Format JSON"){openJSONFormat()}}
@@ -476,7 +482,7 @@ struct WorkspaceView: View {
                     HStack(spacing:8) {
                         Text(relativeName(selected)).lineLimit(1)
                         Spacer()
-                        Text(CodeIntelligence.Language.detect(selected).rawValue.uppercased())
+                        Text(EditorSyntax.detect(relativeName(selected)).rawValue.uppercased())
                         let position=EditorFind.position(source,offset:cursorOffset)
                         Text("Ln \(position.line), Col \(position.column)")
                         Text(source != original ? "Unsaved":"Saved")
@@ -493,6 +499,8 @@ struct WorkspaceView: View {
     }
     @ViewBuilder private func primaryEditor(_ selected:URL)->some View {
         VStack(spacing:0){
+            HStack(spacing:0){
+                Group {
                     #if NATIVE_WASM
                     if selected.pathExtension.lowercased() == "wasm" {
                         VStack(spacing:16) {
@@ -503,16 +511,24 @@ struct WorkspaceView: View {
                         }.frame(maxWidth:.infinity,maxHeight:.infinity)
                     } else if preview { WebPreview(file: selected, root: root) }
                     else if loaded == selected {
-                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide).id(selected) }
+                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide,fontSize:editorFontSize,syntaxPalette:editorSyntaxPalette,keywordHex:editorKeywordHex,stringHex:editorStringHex,commentHex:editorCommentHex).id(selected) }
                         else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction,fontSize:editorFontSize).id(selected) }
                     }
                     #else
                     if preview { WebPreview(file: selected, root: root) }
                     else if loaded == selected {
-                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide).id(selected) }
+                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide,fontSize:editorFontSize,syntaxPalette:editorSyntaxPalette,keywordHex:editorKeywordHex,stringHex:editorStringHex,commentHex:editorCommentHex).id(selected) }
                         else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction,fontSize:editorFontSize).id(selected) }
                     }
                     #endif
+                }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                if editorOverview && splitFile==nil && detailWidth>=500 && loaded==selected && !preview && selected.pathExtension.lowercased() != "wasm" {
+                    Divider()
+                    EditorOverviewView(source:source,activeLine:EditorFind.position(source,offset:cursorOffset).line,jump:{line in
+                        if let offset=EditorFind.lineOffset(source,line:line){editorJump=EditorJump(line:line,offset:offset)}
+                    })
+                }
+            }
 
             if showKeyStrip && loaded==selected && !preview && selected.pathExtension.lowercased() != "wasm" {
                 EditorKeyStrip{primaryAction=EditorAction(kind:$0)}
@@ -529,7 +545,7 @@ struct WorkspaceView: View {
                     Button{_=saveSplit()}label:{Image(systemName:"square.and.arrow.down").accessibilityLabel("Save second file")}
                     Button{if saveSplit(){clearSplit()}}label:{Image(systemName:"xmark").accessibilityLabel("Close second editor")}
                 }.padding(8).background(.bar)
-                if advancedEditor {CodeEditor(text:$splitSource,language:.detect(file),indexDatabase:indexDatabase,relativePath:relativeName(file),onCursor:{splitCursor=$0},action:secondaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide).id(file)}
+                if advancedEditor {CodeEditor(text:$splitSource,language:.detect(file),indexDatabase:indexDatabase,relativePath:relativeName(file),onCursor:{splitCursor=$0},action:secondaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide,fontSize:editorFontSize,syntaxPalette:editorSyntaxPalette,keywordHex:editorKeywordHex,stringHex:editorStringHex,commentHex:editorCommentHex).id(file)}
                 else {BasicCodeEditor(text:$splitSource,smartIndent:smartIndent,pairBrackets:pairBrackets,language:.detect(file),indexDatabase:indexDatabase,relativePath:relativeName(file),onCursor:{splitCursor=$0},action:secondaryAction,fontSize:editorFontSize).id(file)}
                 if showKeyStrip {EditorKeyStrip{secondaryAction=EditorAction(kind:$0)}}
                 let position=EditorFind.position(splitSource,offset:splitCursor)
@@ -603,7 +619,8 @@ struct WorkspaceView: View {
             .init("Toggle AI chat","sparkles","⇧⌘I"){toggleChat()},
             .init("Run diagnostics","stethoscope"){if save(){showDiagnostics=true}},
             .init("Refresh explorer","arrow.clockwise"){refresh()},
-            .init("Editor settings","gearshape"){showEditorSettings=true}
+            .init("Editor settings","gearshape"){showEditorSettings=true},
+            .init("Toggle code overview","rectangle.righthalf.inset.filled"){editorOverview.toggle()}
         ]
         #if NATIVE_GIT
         items.append(.init("Source Control","arrow.triangle.branch"){if save(){showGit=true}})
