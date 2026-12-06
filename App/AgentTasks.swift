@@ -5,6 +5,8 @@ enum AgentTasks {
     enum Kind: String, Codable, Sendable {
         case validateJSON = "validate_json"
         case runJavaScript = "run_javascript"
+        case checkPython = "check_python"
+        case runPython = "run_python"
     }
     struct Step: Codable, Hashable, Identifiable, Sendable {
         let kind: Kind
@@ -29,7 +31,7 @@ enum AgentTasks {
             }
         }
     }
-    static func parse(_ text: String, allowed: [String]) throws -> Plan {
+    static func parse(_ text: String, allowed: [String], pythonAvailable: Bool = false) throws -> Plan {
         guard text.utf8.count <= 32768, !allowed.isEmpty, allowed.count <= 6,
               let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String:Any],
               Set(object.keys) == ["explanation", "steps"],
@@ -42,7 +44,11 @@ enum AgentTasks {
                   allowed.contains(where: { Data($0.utf8) == Data(path.utf8) }),
                   path.utf8.count <= 1024 else { throw Failure.invalid }
             let ext = (path as NSString).pathExtension.lowercased()
-            guard kind == .validateJSON ? ext == "json" : ["js", "cjs"].contains(ext) else { throw Failure.invalid }
+            switch kind {
+            case .validateJSON: guard ext == "json" else { throw Failure.invalid }
+            case .runJavaScript: guard ["js", "cjs"].contains(ext) else { throw Failure.invalid }
+            case .checkPython, .runPython: guard pythonAvailable, ext == "py" else { throw Failure.invalid }
+            }
             let step = Step(kind: kind, path: path)
             guard seen.insert(step.id.lowercased()).inserted else { throw Failure.invalid }
             steps.append(step)

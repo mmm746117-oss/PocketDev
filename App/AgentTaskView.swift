@@ -22,6 +22,16 @@ struct AgentTaskView: View {
     @State private var busy=false
     @State private var running=false
     @State private var stopAfterStep=false
+    #if NATIVE_PYTHON
+    @State private var activePython=false
+    #endif
+    private var pythonAvailable:Bool {
+        #if NATIVE_PYTHON
+        if let library=Bundle.main.resourceURL?.appendingPathComponent("python3.13"){return FileManager.default.fileExists(atPath:library.path)}
+        #endif
+        return false
+    }
+    private var supportedExtensions:[String]{pythonAvailable ? ["json","js","cjs","py"]:["json","js","cjs"]}
     @State private var task:Task<Void,Never>?
     @State private var outcomes:[AgentTasks.Outcome]=[]
     @State private var reportConsent=false
@@ -47,7 +57,7 @@ struct AgentTaskView: View {
                     TextEditor(text:$prompt).frame(minHeight:90)
                     Toggle("Authorize sending task and reviewed files",isOn:$consent)
                     Button("Request task plan"){requestPlan()}.disabled(!consent || files.isEmpty || key.isEmpty || model.isEmpty || prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-                    Text("Supported tasks: JSON syntax validation and existing JS/CJS file execution. No shell commands or generated executable code.").font(.caption)
+                    Text(pythonAvailable ? "Supported tasks: JSON validation, JS/CJS execution, Python syntax check and noninteractive execution. No shell commands or generated executable code.":"Supported tasks: JSON syntax validation and existing JS/CJS execution. Python unavailable in this build. No shell commands or generated executable code.").font(.caption)
                 }.disabled(busy || running)
                 if let plan{
                     Section("Review proposed tasks"){
@@ -61,12 +71,17 @@ struct AgentTaskView: View {
                             }
                         }
                         Button("Run \(selected.count) approved tasks"){confirm=true}.disabled(selected.isEmpty)
-                        Text("Only run trusted scripts. JavaScript may import/read other workspace files; imported code is not independently reviewed by this tool. JavaScriptCore has no guaranteed timeout or forced cancellation. A PASS means no runtime exception, not that every test assertion passed.").font(.caption)
+                        Text("Only run trusted scripts. Imported code is not independently reviewed; Python has the app process permissions and shares interpreter state, not a sandbox. Python runs without arguments and with empty stdin. No guaranteed hard timeout or forced cancellation. A PASS indicates parser acceptance or successful execution, not full test coverage.").font(.caption)
                     }.disabled(busy || running)
                 }
                 if running{
                     ProgressView("Running approved tasks…")
                     Button("Stop after current task"){stopAfterStep=true}.disabled(stopAfterStep)
+                    #if NATIVE_PYTHON
+                    if activePython{
+                        Button("Request Python interrupt",role:.destructive){stopAfterStep=true;PDRequestPythonStop()}
+                    }
+                    #endif
                 }
                 if busy{ProgressView();Button("Cancel request",role:.cancel){task?.cancel()}}
                 if !outcomes.isEmpty{
@@ -90,12 +105,12 @@ struct AgentTaskView: View {
             .toolbar{Button("Done"){task?.cancel();dismiss()}.disabled(running)}
             .interactiveDismissDisabled(running)
             .sheet(isPresented:$attached){
-                ChatAttachmentsView(root:root,paths:paths.filter{["json","js","cjs"].contains(($0 as NSString).pathExtension.lowercased())},activePath:nil,activeSource:nil,snapshots:$files,taskPrompt:prompt)
+                ChatAttachmentsView(root:root,paths:paths.filter{supportedExtensions.contains(($0 as NSString).pathExtension.lowercased())},activePath:nil,activeSource:nil,snapshots:$files,taskPrompt:prompt)
             }
             .confirmationDialog("Execute selected tasks?",isPresented:$confirm,titleVisibility:.visible){
                 Button("Run approved tasks"){execute()}
                 Button("Cancel",role:.cancel){}
-            }message:{Text("Runs existing reviewed scripts locally. Script imports and side effects are your responsibility. There is no forced JavaScript timeout.")}
+            }message:{Text("Runs existing reviewed scripts locally. Script imports and side effects are your responsibility. Python uses empty input and shares interpreter state. No guaranteed forced runtime timeout.")}
             .onChange(of:prompt){_,_ in invalidate()}
             .onChange(of:files){_,_ in invalidate()}
             .onChange(of:key){_,_ in invalidate()}
@@ -108,16 +123,16 @@ struct AgentTaskView: View {
     private func invalidate(){consent=false;reportConsent=false;plan=nil;selected=[];task?.cancel()}
     private func requestPlan(){
         guard consent,!busy,!running else{return}
-        let refs=files,p=provider,url=endpoint,k=key,m=model,q=prompt
+        let refs=files,p=provider,url=endpoint,k=key,m=model,q=prompt,python=pythonAvailable
         consent=false;busy=true;plan=nil;selected=[];outcomes=[];reportConsent=false;analysis="";status=""
         task=Task{@MainActor in
             defer{busy=false}
             do{
-                let payload=try AgentProtocol.payload(provider:p,endpoint:url,key:k,model:m,mode:.explain,prompt:q,path:"",source:nil,maxTokens:2048,contextFiles:refs,taskPlan:true)
+                let payload=try AgentProtocol.payload(provider:p,endpoint:url,key:k,model:m,mode:.explain,prompt:q,path:"",source:nil,maxTokens:2048,contextFiles:refs,taskPlan:true,taskPython:python)
                 let data=try await AgentHTTPClient().send(payload)
                 try Task.checkCancellation()
                 guard provider==p,endpoint==url,model==m,key==k else{throw CancellationError()}
-                let result=try AgentTasks.parse(AgentProtocol.text(provider:p,data:data),allowed:refs.map(\.path))
+                let result=try AgentTasks.parse(AgentProtocol.text(provider:p,data:data),allowed:refs.map(\.path),pythonAvailable:python)
                 captured=refs;plan=result
             }catch{status=Task.isCancelled ? "Cancelled.":error.localizedDescription}
         }
@@ -143,14 +158,35 @@ struct AgentTaskView: View {
                     if step.kind == .validateJSON{
                         let result=await Task.detached(priority:.utility){AgentTasks.validateJSON(step,source:current.text)}.value
                         outcomes.append(result)
-                    }else{
+                    }else if step.kind == .runJavaScript{
                         let result=await JavaScriptRuntime(root:base).execute(current.text,entryPath:step.path)
                         outcomes.append(.init(step:step,passed:result.succeeded,output:result.output))
+                    }else{
+                        #if NATIVE_PYTHON
+                        outcomes.append(try await runPython(step:step,source:current.text,base:base))
+                        #else
+                        throw AgentTasks.Failure.invalid
+                        #endif
                     }
                 }
             }catch{status=error.localizedDescription}
         }
     }
+    #if NATIVE_PYTHON
+    @MainActor private func runPython(step:AgentTasks.Step,source:String,base:URL) async throws->AgentTasks.Outcome{
+        guard pythonAvailable,let library=Bundle.main.resourceURL?.appendingPathComponent("python3.13") else{throw AgentTasks.Failure.invalid}
+        let wrapped=try AgentPythonTask.wrapper(source:source,file:base.appendingPathComponent(step.path),kind:step.kind)
+        guard let lease=RuntimeGate.shared.acquire() else {
+            return .init(step:step,passed:false,output:"Another runtime is busy; task not executed.")
+        }
+        PDResetPythonConsole()
+        activePython=true
+        defer{activePython=false;RuntimeGate.shared.release(lease)}
+        let result=await CommandPanel.python.executeResult(source:wrapped,library:library)
+        let output=PDDrainPythonOutput()+result.output
+        return .init(step:step,passed:result.status==0,output:output+"\n[exit \(result.status)]")
+    }
+    #endif
     private func analyze(){
         guard reportConsent,!busy,!running,!outcomes.isEmpty else{return}
         let data=report,p=provider,url=endpoint,k=key,m=model

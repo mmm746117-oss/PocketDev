@@ -25,18 +25,26 @@ final class PythonWorker: @unchecked Sendable {
         thread.name = "PocketDev.CPython"
         thread.start()
     }
+    struct Result: Sendable {
+        let output: String
+        let status: Int32
+    }
     func execute(source: String, library: URL, repl: Bool = false, reset: Bool = false) async -> String {
+        let result = await executeResult(source:source,library:library,repl:repl,reset:reset)
+        return result.status == 0 ? result.output : result.output + "\n[exit \(result.status)]"
+    }
+    func executeResult(source: String, library: URL, repl: Bool = false, reset: Bool = false) async -> Result {
         await withCheckedContinuation { continuation in
             state.condition.lock()
             guard !state.stopped, state.pending.count < 8 else {
                 state.condition.unlock()
-                continuation.resume(returning: "Python worker unavailable or busy.")
+                continuation.resume(returning: Result(output:"Python worker unavailable or busy.",status:-1))
                 return
             }
             state.pending.append {
                 var status: Int32 = 0
                 let output = PDRunPython(source, library, repl, reset, &status)
-                continuation.resume(returning: status == 0 ? output : output + "\n[exit \(status)]")
+                continuation.resume(returning: Result(output:output,status:status))
             }
             state.condition.signal()
             state.condition.unlock()

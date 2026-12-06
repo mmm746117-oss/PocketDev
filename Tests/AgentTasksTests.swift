@@ -19,6 +19,24 @@ final class AgentTasksTests: XCTestCase {
         XCTAssertLessThanOrEqual(report.utf8.count,8002)
         XCTAssertTrue(report.contains("FAIL validate_json data.json"))
     }
+    func testPythonAvailabilityAndWrapper() throws {
+        let wire = #"{"explanation":"verify","steps":[{"kind":"check_python","path":"a.py"},{"kind":"run_python","path":"a.py"}]}"#
+        XCTAssertThrowsError(try AgentTasks.parse(wire,allowed:["a.py"]))
+        let plan=try AgentTasks.parse(wire,allowed:["a.py"],pythonAvailable:true)
+        XCTAssertEqual(plan.steps.map(\.kind),[.checkPython,.runPython])
+        XCTAssertThrowsError(try AgentTasks.parse(wire,allowed:["b.py"],pythonAvailable:true))
+        let url=URL(fileURLWithPath:"/tmp/weird'😀.py")
+        let source="print('😀')"
+        let check=try AgentPythonTask.wrapper(source:source,file:url,kind:.checkPython)
+        let run=try AgentPythonTask.wrapper(source:source,file:url,kind:.runPython)
+        XCTAssertTrue(check.contains("compile("))
+        XCTAssertFalse(check.contains("exec(_pd_code"))
+        XCTAssertTrue(run.contains("exec(_pd_code"))
+        XCTAssertTrue(run.contains("StringIO('')"))
+        XCTAssertFalse(run.contains(source))
+        XCTAssertThrowsError(try AgentPythonTask.wrapper(source:"\0",file:url,kind:.runPython))
+        XCTAssertThrowsError(try AgentPythonTask.wrapper(source:source,file:url,kind:.validateJSON))
+    }
     func testTaskPayload() throws {
         let refs=[AgentContext.Snapshot(path:"data.json",text:"{}")]
         let payload=try AgentProtocol.payload(provider:.compatible,endpoint:AgentProtocol.Provider.compatible.defaultEndpoint,key:"fixture-key",model:"m",mode:.explain,prompt:"Check",path:"",source:nil,maxTokens:1024,contextFiles:refs,taskPlan:true)

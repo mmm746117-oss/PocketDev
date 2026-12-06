@@ -60,7 +60,7 @@ enum AgentProtocol {
         }
     }
     static func payload(provider:Provider,endpoint input:String,key:String,model:String,mode:Mode,
-                        prompt:String,path:String,source:String?,maxTokens:Int, contextFiles:[AgentContext.Snapshot] = [], history:[AgentContext.Turn] = [], diagnosticSummary:String? = nil, stream:Bool = false, projectCreatePaths:[String]? = nil, completionContext:AgentCompletion.Context? = nil, taskPlan:Bool = false) throws -> Payload {
+                        prompt:String,path:String,source:String?,maxTokens:Int, contextFiles:[AgentContext.Snapshot] = [], history:[AgentContext.Turn] = [], diagnosticSummary:String? = nil, stream:Bool = false, projectCreatePaths:[String]? = nil, completionContext:AgentCompletion.Context? = nil, taskPlan:Bool = false, taskPython:Bool = false) throws -> Payload {
         guard !stream || provider == .compatible else { throw Failure.response }
         guard (8...512).contains(key.utf8.count), key.utf8.allSatisfy({(33...126).contains($0)}) else { throw Failure.credential }
         guard (256...32768).contains(maxTokens), !prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
@@ -74,7 +74,7 @@ enum AgentProtocol {
         if taskPlan {
             guard mode == .explain, source==nil, completionContext==nil,projectCreatePaths==nil,
                   !contextFiles.isEmpty, history.isEmpty,diagnosticSummary==nil else{throw Failure.proposal}
-            instruction = "Propose a bounded verification plan. Return ONLY JSON with explanation (string) and steps (array of objects with exactly kind and path strings). Allowed kinds: validate_json for a supplied JSON file; run_javascript for a supplied JS or CJS entry file. Use only exact supplied paths. Up to six steps. No arbitrary commands, arguments, generated source or tools. Do not claim you ran anything."
+            instruction = "Propose a bounded verification plan. Return ONLY JSON with explanation (string) and steps (array of objects with exactly kind and path strings). Allowed kinds: validate_json for a supplied JSON file; run_javascript for a supplied JS or CJS entry file.\(taskPython ? " check_python for syntax-only compilation of a supplied Python file; run_python for execution of a supplied Python file with no arguments and empty input." : "") Use only exact supplied paths. Up to six steps. No arbitrary commands, arguments, generated source or tools. Do not claim you ran anything."
         }else if let completionContext {
             guard mode == .explain,source==nil,projectCreatePaths==nil,contextFiles.isEmpty,history.isEmpty,diagnosticSummary==nil,
                   AgentContext.validPath(completionContext.path),completionContext.before.utf8.count<=8192,completionContext.after.utf8.count<=4096,
