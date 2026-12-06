@@ -35,6 +35,11 @@ import TreeSitterTSXRunestone
 import TreeSitterTypeScriptRunestone
 import TreeSitterYAMLRunestone
 
+private struct PocketDevBracket:CharacterPair {
+    let leading:String
+    let trailing:String
+}
+
 struct CodeEditor: UIViewRepresentable {
     @Binding var text: String
     var language: CodeIntelligence.Language = .plain
@@ -51,6 +56,8 @@ struct CodeEditor: UIViewRepresentable {
     var keywordHex=""
     var stringHex=""
     var commentHex=""
+    var indentWidth=4
+    var pairBrackets=true
     private var themeKey:String { "\(fontSize)|\(syntaxPalette)|\(keywordHex)|\(stringHex)|\(commentHex)" }
     private func makeTheme()->PocketDevEditorTheme { PocketDevEditorTheme(size:fontSize,palette:syntaxPalette,keyword:keywordHex,string:stringHex,comment:commentHex) }
     private var grammar: TreeSitterLanguage? {
@@ -109,6 +116,8 @@ struct CodeEditor: UIViewRepresentable {
         view.isLineWrappingEnabled=wrap
         view.showPageGuide=pageGuide
         view.pageGuideColumn=80
+        view.indentStrategy = .space(length:[2,4,8].contains(indentWidth) ? indentWidth:4)
+        view.characterPairs=pairBrackets ? [PocketDevBracket(leading:"(",trailing:")"),PocketDevBracket(leading:"[",trailing:"]"),PocketDevBracket(leading:"{",trailing:"}")] : []
         view.autocorrectionType = .no
         view.autocapitalizationType = .none
         view.smartQuotesType = .no
@@ -139,6 +148,9 @@ struct CodeEditor: UIViewRepresentable {
         if view.showLineNumbers != lineNumbers {view.showLineNumbers=lineNumbers}
         if view.isLineWrappingEnabled != wrap {view.isLineWrappingEnabled=wrap}
         if view.showPageGuide != pageGuide {view.showPageGuide=pageGuide}
+        let strategy=IndentStrategy.space(length:[2,4,8].contains(indentWidth) ? indentWidth:4)
+        if view.indentStrategy != strategy {view.indentStrategy=strategy}
+        if view.characterPairs.isEmpty == pairBrackets {view.characterPairs=pairBrackets ? [PocketDevBracket(leading:"(",trailing:")"),PocketDevBracket(leading:"[",trailing:"]"),PocketDevBracket(leading:"{",trailing:"}")] : []}
         if view.text != text { view.text = text }
         if let action,context.coordinator.lastAction != action.id {
             context.coordinator.lastAction=action.id
@@ -151,6 +163,15 @@ struct CodeEditor: UIViewRepresentable {
                 case .insert(let value): _=view.becomeFirstResponder();view.insertText(value)
                 case .undo: view.undoManager?.undo()
                 case .redo: view.undoManager?.redo()
+                case .line(let operation,let indent):
+                    let prefix=EditorLineEdit.commentPrefix(EditorSyntax.detect(coordinator.parent.relativePath).rawValue)
+                    if let edit=try? EditorLineEdit.prepare(view.text,selection:view.selectedRange,operation:operation,indent:[2,4,8].contains(indent) ? indent:4,prefix:prefix){
+                        view.replaceText(in:BatchReplaceSet(replacements:[.init(range:edit.range,text:edit.replacement)]))
+                        view.selectedRange=edit.selection
+                        view.scrollRangeToVisible(edit.selection)
+                        coordinator.parent.text=view.text
+                        coordinator.parent.onCursor(edit.selection.location)
+                    }
                 }
             }
         }
@@ -357,6 +378,18 @@ struct BasicCodeEditor: UIViewRepresentable {
                 case .insert(let value): _=view.becomeFirstResponder();view.insertText(value)
                 case .undo: view.undoManager?.undo()
                 case .redo: view.undoManager?.redo()
+                case .line(let operation,let indent):
+                    let prefix=EditorLineEdit.commentPrefix(EditorSyntax.detect(coordinator.parent.relativePath).rawValue)
+                    if let edit=try? EditorLineEdit.prepare(view.text ?? "",selection:view.selectedRange,operation:operation,indent:[2,4,8].contains(indent) ? indent:4,prefix:prefix),
+                       let start=view.position(from:view.beginningOfDocument,offset:edit.range.location),
+                       let end=view.position(from:start,offset:edit.range.length),
+                       let range=view.textRange(from:start,to:end){
+                        view.replace(range,withText:edit.replacement)
+                        view.selectedRange=edit.selection
+                        view.scrollRangeToVisible(edit.selection)
+                        coordinator.parent.text=view.text ?? ""
+                        coordinator.parent.onCursor(edit.selection.location)
+                    }
                 }
             }
         }

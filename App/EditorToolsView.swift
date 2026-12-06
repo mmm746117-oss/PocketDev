@@ -10,6 +10,7 @@ struct EditorFindView: View {
     @State private var replacement = ""
     @State private var options = EditorFind.Options()
     @State private var matches: [EditorFind.Hit] = []
+    @State private var selectedRanges:Set<NSRange>=[]
     @State private var limited = false
     @State private var status = ""
     @State private var busy = false
@@ -31,6 +32,9 @@ struct EditorFindView: View {
                         Spacer()
                         Button("Preview replace all"){prepare(nil)}.disabled(matches.isEmpty || limited || busy)
                     }.buttonStyle(.borderless)
+                    if !matches.isEmpty {
+                        Button("Preview \(selectedRanges.count) selected matches"){prepare(nil,selectedRanges:selectedRanges)}.disabled(selectedRanges.isEmpty || busy)
+                    }
                 }
                 if !status.isEmpty {Text(status).font(.caption)}
                 if busy {ProgressView();Button("Cancel",role:.cancel){invalidate()}}
@@ -48,6 +52,7 @@ struct EditorFindView: View {
                             Button {if jump(hit){dismiss()}else{status="File changed. Reopen search."}} label:{
                                 VStack(alignment:.leading){Text("Line \(hit.line)").font(.caption).foregroundStyle(.secondary);Text(hit.preview).font(.caption.monospaced()).lineLimit(2)}
                             }.buttonStyle(.borderless)
+                            Toggle("Select occurrence",isOn:Binding(get:{selectedRanges.contains(hit.range)},set:{if $0{selectedRanges.insert(hit.range)}else{selectedRanges.remove(hit.range)};candidate=nil})).font(.caption).disabled(busy)
                             Button("Preview replacement here"){prepare(hit.range)}.font(.caption).buttonStyle(.borderless).disabled(busy)
                         }
                     }
@@ -62,7 +67,7 @@ struct EditorFindView: View {
         }
     }
     private func invalidate(){
-        task?.cancel();revision=UUID();busy=false;matches=[];limited=false;candidate=nil;status=""
+        task?.cancel();revision=UUID();busy=false;matches=[];selectedRanges=[];limited=false;candidate=nil;status=""
     }
     private func search(){
         invalidate()
@@ -78,12 +83,12 @@ struct EditorFindView: View {
             if revision==id {busy=false}
         }
     }
-    private func prepare(_ range:NSRange?){
+    private func prepare(_ range:NSRange?,selectedRanges:Set<NSRange>?=nil){
         guard !busy else{return}
         let q=query,settings=options,source=snapshot,value=replacement,id=revision
         busy=true;candidate=nil
         task=Task{@MainActor in
-            let work=Task.detached(priority:.userInitiated){try EditorFind.replace(source,query:q,options:settings,replacement:value,only:range)}
+            let work=Task.detached(priority:.userInitiated){try EditorFind.replace(source,query:q,options:settings,replacement:value,only:range,selectedRanges:selectedRanges)}
             do{
                 let result=try await withTaskCancellationHandler{try await work.value} onCancel:{work.cancel()}
                 guard !Task.isCancelled,revision==id,replacement==value else{if revision==id{busy=false};return}
@@ -95,18 +100,26 @@ struct EditorFindView: View {
 }
 
 struct EditorAction {
-    enum Kind {case insert(String), undo, redo}
+    enum Kind {case insert(String), undo, redo, line(EditorLineEdit.Operation,Int)}
     let id=UUID()
     let kind:Kind
 }
 struct EditorKeyStrip:View {
     @AppStorage("editorIndentWidth") private var indent=4
     let perform:(EditorAction.Kind)->Void
+    var canComment=true
     var body:some View {
         ScrollView(.horizontal,showsIndicators:false){
             HStack(spacing:12){
                 Button{perform(.undo)}label:{Image(systemName:"arrow.uturn.backward").accessibilityLabel("Undo")}
                 Button{perform(.redo)}label:{Image(systemName:"arrow.uturn.forward").accessibilityLabel("Redo")}
+                Menu {
+                    Button("Duplicate lines"){perform(.line(.duplicate,indent))}
+                    Button("Delete lines",role:.destructive){perform(.line(.delete,indent))}
+                    Button("Indent lines"){perform(.line(.indent,indent))}
+                    Button("Outdent lines"){perform(.line(.outdent,indent))}
+                    Button("Toggle line comment"){perform(.line(.comment,indent))}.disabled(!canComment)
+                }label:{Image(systemName:"line.3.horizontal").accessibilityLabel("Line actions")}
                 Divider().frame(height:20)
                 Button("Tab"){perform(.insert(String(repeating:" ",count:[2,4,8].contains(indent) ? indent:4)))}
                 ForEach(["(",")","[","]","{","}","<",">","=",":",";","_","/","\\","\"","'","|","&","#"],id:\.self){key in

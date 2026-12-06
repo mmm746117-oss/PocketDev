@@ -511,13 +511,13 @@ struct WorkspaceView: View {
                         }.frame(maxWidth:.infinity,maxHeight:.infinity)
                     } else if preview { WebPreview(file: selected, root: root) }
                     else if loaded == selected {
-                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide,fontSize:editorFontSize,syntaxPalette:editorSyntaxPalette,keywordHex:editorKeywordHex,stringHex:editorStringHex,commentHex:editorCommentHex).id(selected) }
+                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide,fontSize:editorFontSize,syntaxPalette:editorSyntaxPalette,keywordHex:editorKeywordHex,stringHex:editorStringHex,commentHex:editorCommentHex,indentWidth:editorIndentWidth,pairBrackets:pairBrackets).id(selected) }
                         else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction,fontSize:editorFontSize).id(selected) }
                     }
                     #else
                     if preview { WebPreview(file: selected, root: root) }
                     else if loaded == selected {
-                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide,fontSize:editorFontSize,syntaxPalette:editorSyntaxPalette,keywordHex:editorKeywordHex,stringHex:editorStringHex,commentHex:editorCommentHex).id(selected) }
+                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide,fontSize:editorFontSize,syntaxPalette:editorSyntaxPalette,keywordHex:editorKeywordHex,stringHex:editorStringHex,commentHex:editorCommentHex,indentWidth:editorIndentWidth,pairBrackets:pairBrackets).id(selected) }
                         else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction,fontSize:editorFontSize).id(selected) }
                     }
                     #endif
@@ -531,7 +531,7 @@ struct WorkspaceView: View {
             }
 
             if showKeyStrip && loaded==selected && !preview && selected.pathExtension.lowercased() != "wasm" {
-                EditorKeyStrip{primaryAction=EditorAction(kind:$0)}
+                EditorKeyStrip(perform:{primaryAction=EditorAction(kind:$0)},canComment:EditorLineEdit.commentPrefix(EditorSyntax.detect(relativeName(selected)).rawValue) != nil)
             }
         }
     }
@@ -545,9 +545,9 @@ struct WorkspaceView: View {
                     Button{_=saveSplit()}label:{Image(systemName:"square.and.arrow.down").accessibilityLabel("Save second file")}
                     Button{if saveSplit(){clearSplit()}}label:{Image(systemName:"xmark").accessibilityLabel("Close second editor")}
                 }.padding(8).background(.bar)
-                if advancedEditor {CodeEditor(text:$splitSource,language:.detect(file),indexDatabase:indexDatabase,relativePath:relativeName(file),onCursor:{splitCursor=$0},action:secondaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide,fontSize:editorFontSize,syntaxPalette:editorSyntaxPalette,keywordHex:editorKeywordHex,stringHex:editorStringHex,commentHex:editorCommentHex).id(file)}
+                if advancedEditor {CodeEditor(text:$splitSource,language:.detect(file),indexDatabase:indexDatabase,relativePath:relativeName(file),onCursor:{splitCursor=$0},action:secondaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide,fontSize:editorFontSize,syntaxPalette:editorSyntaxPalette,keywordHex:editorKeywordHex,stringHex:editorStringHex,commentHex:editorCommentHex,indentWidth:editorIndentWidth,pairBrackets:pairBrackets).id(file)}
                 else {BasicCodeEditor(text:$splitSource,smartIndent:smartIndent,pairBrackets:pairBrackets,language:.detect(file),indexDatabase:indexDatabase,relativePath:relativeName(file),onCursor:{splitCursor=$0},action:secondaryAction,fontSize:editorFontSize).id(file)}
-                if showKeyStrip {EditorKeyStrip{secondaryAction=EditorAction(kind:$0)}}
+                if showKeyStrip {EditorKeyStrip(perform:{secondaryAction=EditorAction(kind:$0)},canComment:EditorLineEdit.commentPrefix(EditorSyntax.detect(relativeName(file)).rawValue) != nil)}
                 let position=EditorFind.position(splitSource,offset:splitCursor)
                 Text("Ln \(position.line), Col \(position.column)").font(.caption2).foregroundStyle(.secondary)
             }

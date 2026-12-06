@@ -73,12 +73,15 @@ enum EditorFind {
         }
         return Result(hits:hits,limited:limited)
     }
-    static func replace(_ source: String, query: String, options: Options, replacement: String, only: NSRange? = nil) throws -> String {
+    static func replace(_ source: String, query: String, options: Options, replacement: String, only: NSRange? = nil, selectedRanges: Set<NSRange>? = nil) throws -> String {
         guard replacement.utf8.count <= 16384 else { throw Failure.limit }
         let (matches, limited, expression) = try collect(source, query, options)
-        if only == nil && limited { throw Failure.incomplete }
-        let selected = only.map { range in matches.filter { $0.range == range } } ?? matches
-        if only != nil && selected.count != 1 { throw Failure.stale }
+        guard only == nil || selectedRanges == nil else { throw Failure.stale }
+        if only == nil && selectedRanges == nil && limited { throw Failure.incomplete }
+        let requested = selectedRanges ?? only.map { Set([$0]) }
+        if let requested, requested.isEmpty { throw Failure.stale }
+        let selected = requested.map { ranges in matches.filter { ranges.contains($0.range) } } ?? matches
+        if let requested, selected.count != requested.count { throw Failure.stale }
         let output = NSMutableString(string:source)
         for match in selected.reversed() {
             try Task.checkCancellation()

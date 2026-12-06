@@ -420,6 +420,16 @@ enum DiagnosticSuite {
             try require(EditorSyntax.allCases.count-1==34 && EditorSyntax.detect("src/main.TSX") == .tsx && map.lineCount==4 && map.rows.map(\.indent)==[0,4,4] && map.line(at:1)==4,"Syntax mode or overview mismatch")
             return "34 syntax mode mappings and Unicode line overview verified; native grammar rendering is a manual UI check."
         })
+        results.append(await check("Line commands and selective occurrences") {
+            let source="😀\r\n    cat\r\nlast"
+            guard let edit=try EditorLineEdit.prepare(source,selection:NSRange(location:4,length:9),operation:.duplicate,indent:4,prefix:nil) else{throw CocoaError(.fileWriteUnknown)}
+            let result=(source as NSString).replacingCharacters(in:edit.range,with:edit.replacement)
+            let text="cat cat cat"
+            let hits=try EditorFind.search(text,query:"cat",options:.init()).hits
+            let replaced=try EditorFind.replace(text,query:"cat",options:.init(),replacement:"dog",selectedRanges:Set([hits[0].range,hits[2].range]))
+            try require(result=="😀\r\n    cat\r\n    cat\r\nlast" && replaced=="dog cat dog","Line operation or selective replacement mismatch")
+            return "Unicode line editing and nonadjacent occurrence replacement verified."
+        })
         return results
     }
 }
