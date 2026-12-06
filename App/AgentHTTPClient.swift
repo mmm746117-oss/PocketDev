@@ -46,7 +46,7 @@ final class AgentHTTPClient: NSObject, URLSessionTaskDelegate, @unchecked Sendab
         guard http.statusCode==200 else{throw HTTPFailure(status:http.statusCode)}
         guard http.mimeType?.lowercased()=="text/event-stream" else{throw AgentStream.Failure.malformed}
         guard http.expectedContentLength<=Int64(AgentStream.wireLimit) else{throw AgentStream.Failure.limit}
-        var parser=AgentStream()
+        var parser=AgentStream(provider: payload.provider)
         var last=ProcessInfo.processInfo.systemUptime
         var sentCount=0
         for try await byte in bytes{
@@ -54,9 +54,9 @@ final class AgentHTTPClient: NSObject, URLSessionTaskDelegate, @unchecked Sendab
             try parser.feed(byte)
             if byte==10 || byte==13 {
                 let now=ProcessInfo.processInfo.systemUptime
-                if now-last>=0.08 && parser.text.utf8.count != sentCount{
+                if now-last>=0.08 && parser.textBytes != sentCount{
                     await onUpdate(parser.text)
-                    sentCount=parser.text.utf8.count;last=now
+                    sentCount=parser.textBytes;last=now
                 }
                 if parser.done{break}
             }

@@ -155,10 +155,8 @@ struct WorkspaceChatView:View {
                     SecureField("API key",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled().onChange(of:key){_,_ in consent=false}
                     TextField("Model identifier",text:$model).textInputAutocapitalization(.never).autocorrectionDisabled()
                     AgentModelPicker(provider: $provider, endpoint: $endpoint, key: $key, model: $model)
-                    if provider == .compatible {
-                        Toggle("Stream responses",isOn:$streaming)
-                        Text("Compatible Chat Completions endpoints only. Disable streaming for models without SSE support.").font(.caption)
-                    }
+                    Toggle("Stream responses",isOn:$streaming)
+                    Text("Disable streaming for models or endpoints without event-stream support.").font(.caption)
                     Picker("Output tokens",selection:$tokens){ForEach([2048,4096,8192,16384,32768],id:\.self){Text(String($0)).tag($0)}}
                     Button("Load saved key"){credential(0)}
                     Button("Save key to Keychain"){credential(1)}.disabled(key.isEmpty)
@@ -207,7 +205,7 @@ struct WorkspaceChatView:View {
         let q=prompt,p=provider,url=endpoint,k=key,m=model,limit=tokens,mode:AgentProtocol.Mode=edit ? .edit:.explain
         let snapshot:AgentContext.Snapshot? = includeFile && path != nil && source != nil ? .init(path:path!,text:source!):nil
         let history=includeHistory ? AgentContext.boundedHistory(turns):[]
-        let refs=attachments,useStream=streaming && p == .compatible
+        let refs=attachments,useStream=streaming
         consent=false;busy=true;status="";proposal=nil;captured=nil;reviewed=false;partial="";usage=nil
         task=Task{@MainActor in
             defer{busy=false;partial=""}

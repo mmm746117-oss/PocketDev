@@ -94,7 +94,7 @@ struct ProjectAgentView:View {
     private func invalidate(){task?.cancel();authorized=false;plan=nil;selected=[]}
     private func run(){
         guard authorized,!busy,!applying else{return}
-        let base=root,refs=files,create=requestedPaths,q=prompt,p=provider,url=endpoint,k=key,m=model,t=tokens,useStream=streaming && provider == .compatible
+        let base=root,refs=files,create=requestedPaths,q=prompt,p=provider,url=endpoint,k=key,m=model,t=tokens,useStream=streaming
         invalidate();busy=true;received=0;status=""
         task=Task{@MainActor in
             defer{busy=false}
@@ -107,7 +107,7 @@ struct ProjectAgentView:View {
                 else{response=try AgentProtocol.text(provider:p,data:try await AgentHTTPClient().send(payload))}
                 try Task.checkCancellation()
                 guard provider==p,endpoint==url,model==m,key==k,tokens==t,
-                      useStream==(streaming && p == .compatible) else{throw CancellationError()}
+                      useStream==streaming else{throw CancellationError()}
                 let result=try AgentProjectPlan.parse(response,existing:refs,create:create)
                 captured=refs;destinations=create;plan=result
             }catch{status=Task.isCancelled ? "Cancelled.":error.localizedDescription}

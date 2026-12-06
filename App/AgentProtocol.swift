@@ -31,6 +31,7 @@ enum AgentProtocol {
         }
     }
     struct Payload {
+        let provider: Provider
         let url: URL
         let headers: [String:String]
         let body: Data
@@ -80,7 +81,6 @@ enum AgentProtocol {
 
     static func payload(provider:Provider,endpoint input:String,key:String,model:String,mode:Mode,
                         prompt:String,path:String,source:String?,maxTokens:Int, contextFiles:[AgentContext.Snapshot] = [], history:[AgentContext.Turn] = [], diagnosticSummary:String? = nil, stream:Bool = false, projectCreatePaths:[String]? = nil, completionContext:AgentCompletion.Context? = nil, taskPlan:Bool = false, taskPython:Bool = false) throws -> Payload {
-        guard !stream || provider == .compatible else { throw Failure.response }
         guard validKey(key) else { throw Failure.credential }
         guard (256...32768).contains(maxTokens), !prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
               prompt.utf8.count <= 16384, path.utf8.count <= 1024, (source?.utf8.count ?? 0) <= 65536 else { throw Failure.limit }
@@ -88,7 +88,14 @@ enum AgentProtocol {
         guard mode != .batch || !contextFiles.isEmpty else { throw Failure.proposal }
         guard (diagnosticSummary?.utf8.count ?? 0) <= 8192 else { throw Failure.limit }
         try AgentContext.validate(contextFiles,activePath:path,activeSource:source)
-        let url = try endpoint(provider:provider,input:input,model:model)
+        var url = try endpoint(provider:provider,input:input,model:model)
+        if stream && provider == .gemini {
+            guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw Failure.endpoint }
+            components.path = "/v1beta/models/" + model + ":streamGenerateContent"
+            components.queryItems = [URLQueryItem(name: "alt", value: "sse")]
+            guard let streamURL = components.url else { throw Failure.endpoint }
+            url = streamURL
+        }
         let instruction:String
         if taskPlan {
             guard mode == .explain, source==nil, completionContext==nil,projectCreatePaths==nil,
@@ -125,21 +132,22 @@ enum AgentProtocol {
         if !bounded.isEmpty { context["previousConversation"] = bounded.map { ["question":$0.question,"answer":$0.answer] } }
         let user = String(decoding:try JSONSerialization.data(withJSONObject:context,options:[.sortedKeys]),as:UTF8.self)
         var headers = ["Content-Type":"application/json"]
-        let body:[String:Any]
+        if stream { headers["Accept"] = "text/event-stream" }
+        var body:[String:Any]
         switch provider {
         case .compatible:
             headers["Authorization"] = "Bearer " + key
-            if stream { headers["Accept"]="text/event-stream" }
             body = ["model":model,"max_tokens":maxTokens,"stream":stream,"messages":[["role":"system","content":system],["role":"user","content":user]]]
         case .anthropic:
             headers["x-api-key"] = key
             headers["anthropic-version"] = "2023-06-01"
             body = ["model":model,"max_tokens":maxTokens,"system":system,"messages":[["role":"user","content":user]]]
+            if stream { body["stream"] = true }
         case .gemini:
             headers["x-goog-api-key"] = key
             body = ["systemInstruction":["parts":[["text":system]]],"contents":[["role":"user","parts":[["text":user]]]],"generationConfig":["maxOutputTokens":maxTokens]]
         }
-        return Payload(url:url,headers:headers,body:try JSONSerialization.data(withJSONObject:body))
+        return Payload(provider:provider,url:url,headers:headers,body:try JSONSerialization.data(withJSONObject:body))
     }
     static func text(provider:Provider,data:Data) throws -> String {
         guard data.count <= 524288, let o = try JSONSerialization.jsonObject(with:data) as? [String:Any] else { throw Failure.response }

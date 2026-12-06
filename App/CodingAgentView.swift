@@ -17,6 +17,9 @@ struct CodingAgentView: View {
     @State private var includeFile = false
     @State private var consent = false
     @State private var maxTokens = 2048
+    @State private var streaming = false
+    @State private var partial = ""
+    @State private var usage: AgentStream.Usage?
     @State private var busy = false
     @State private var response = ""
     @State private var proposed: AgentProtocol.Proposal?
@@ -46,10 +49,10 @@ struct CodingAgentView: View {
                 Section("Bring your own API key") {
                     Picker("Provider",selection:$provider) {
                         ForEach(AgentProtocol.Provider.allCases,id:\.self) { Text($0.rawValue).tag($0) }
-                    }.onChange(of:provider) { _,value in endpoint = value.defaultEndpoint; key = ""; model = ""; consent = false; history = []; includeHistory = false; keyStatus = "" }
+                    }.onChange(of:provider) { _,value in endpoint = value.defaultEndpoint; key = ""; model = ""; invalidateProposal(); history = []; includeHistory = false; keyStatus = "" }
                     TextField("HTTPS endpoint",text:$endpoint).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .disabled(provider != .compatible)
-                        .onChange(of:endpoint) { _,_ in consent = false; key = ""; history = []; includeHistory = false; keyStatus = "" }
+                        .onChange(of:endpoint) { _,_ in invalidateProposal(); key = ""; history = []; includeHistory = false; keyStatus = "" }
                     SecureField("API key",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .onChange(of:key) { _,_ in consent = false }
                     HStack {
@@ -126,10 +129,25 @@ struct CodingAgentView: View {
                     Button("Send request") { run() }.disabled(!consent || loadingContext || runningDiagnostics || prompt.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                 }.disabled(busy)
                 if busy {
-                    Section { ProgressView("Requesting model…"); Button("Cancel",role:.cancel) { task?.cancel() } }
+                    Section {
+                        ProgressView("Requesting model…")
+                        if !partial.isEmpty {
+                            if mode == .explain {
+                                Text(partial).textSelection(.enabled)
+                            } else {
+                                Text("Receiving proposal (\(partial.utf8.count) bytes)")
+                            }
+                        }
+                        Button("Cancel",role:.cancel) { task?.cancel() }
+                    }
                 }
                 if !response.isEmpty {
                     Section("Response") { Text(response).textSelection(.enabled) }
+                }
+                if let usage {
+                    Text("Provider usage: \(usage.input) input · \(usage.output) output tokens")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 if let plan = batchPlan {
                     Section("Review multi-file proposal") {
@@ -230,21 +248,41 @@ struct CodingAgentView: View {
             } catch { contextStatus = "Cannot include file: " + error.localizedDescription }
         }
     }
+    private func invalidateProposal() {
+        consent = false
+        proposed = nil
+        approve = false
+        batchPlan = nil
+        batchAllowed = []
+        reviewed = []
+        batchApproved = false
+    }
+
     private func run() {
-        let p = provider, operation = mode
+        guard consent, !busy else { return }
+        let p = provider, operation = mode, useStream = streaming
+        let url = endpoint, modelID = model, credential = key, budget = maxTokens
         let question = prompt, references = referenceFiles, previous = includeHistory ? history : []
         let diagnostic = includeDiagnostics ? diagnosticSummary : nil
         let active = includeFile ? source : nil
         batchPlan = nil; batchAllowed = []; reviewed = []; batchApproved = false
         consent = false; busy = true; response = ""; proposed = nil; approve = false; showFull = false
+        partial = ""; usage = nil
         task = Task { @MainActor in
-            defer { busy = false }
+            defer { busy = false; partial = "" }
             do {
-                let payload = try AgentProtocol.payload(provider:p,endpoint:endpoint,key:key,model:model,mode:operation,
-                    prompt:question,path:path,source:active,maxTokens:maxTokens,contextFiles:references,history:previous,diagnosticSummary:diagnostic)
-                let data = try await AgentHTTPClient().send(payload)
+                let payload = try AgentProtocol.payload(provider:p,endpoint:url,key:credential,model:modelID,mode:operation,
+                    prompt:question,path:path,source:active,maxTokens:budget,contextFiles:references,history:previous,diagnosticSummary:diagnostic,stream:useStream)
+                let client = AgentHTTPClient()
+                let text: String
+                if useStream {
+                    let result = try await client.stream(payload, onUpdate: { partial = $0 })
+                    text = result.text
+                    usage = result.usage
+                } else {
+                    text = try AgentProtocol.text(provider: p, data: try await client.send(payload))
+                }
                 try Task.checkCancellation()
-                let text = try AgentProtocol.text(provider:p,data:data)
                 if operation == .edit { proposed = try AgentProtocol.proposal(text) }
                 else if operation == .batch {
                     guard let active else { throw AgentProtocol.Failure.proposal }
@@ -255,6 +293,7 @@ struct CodingAgentView: View {
             } catch is CancellationError { response = "Cancelled." }
             catch let error as AgentProtocol.Failure { response = error.localizedDescription }
             catch let error as AgentHTTPClient.HTTPFailure { response = error.localizedDescription }
+            catch let error as AgentStream.Failure { response = error.localizedDescription }
             catch { response = "Request failed or cancelled. Check connection and TLS trust. No file was changed." }
         }
     }

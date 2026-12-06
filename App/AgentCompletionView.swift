@@ -77,7 +77,7 @@ struct AgentCompletionView:View {
     private func invalidate(){task?.cancel();authorized=false;suggestion=nil}
     private func run(){
         guard authorized,!busy else{return}
-        let p=provider,url=endpoint,k=key,m=model,limit=budget,useStream=streaming && p == .compatible
+        let p=provider,url=endpoint,k=key,m=model,limit=budget,useStream=streaming
         authorized=false;busy=true;received=0;suggestion=nil;status=""
         task=Task{@MainActor in
             defer{busy=false}
