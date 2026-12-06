@@ -100,6 +100,7 @@ struct EditorAction {
     let kind:Kind
 }
 struct EditorKeyStrip:View {
+    @AppStorage("editorIndentWidth") private var indent=4
     let perform:(EditorAction.Kind)->Void
     var body:some View {
         ScrollView(.horizontal,showsIndicators:false){
@@ -107,7 +108,7 @@ struct EditorKeyStrip:View {
                 Button{perform(.undo)}label:{Image(systemName:"arrow.uturn.backward").accessibilityLabel("Undo")}
                 Button{perform(.redo)}label:{Image(systemName:"arrow.uturn.forward").accessibilityLabel("Redo")}
                 Divider().frame(height:20)
-                Button("Tab"){perform(.insert("    "))}
+                Button("Tab"){perform(.insert(String(repeating:" ",count:[2,4,8].contains(indent) ? indent:4)))}
                 ForEach(["(",")","[","]","{","}","<",">","=",":",";","_","/","\\","\"","'","|","&","#"],id:\.self){key in
                     Button(key){perform(.insert(key))}
                 }

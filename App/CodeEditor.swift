@@ -18,6 +18,9 @@ struct CodeEditor: UIViewRepresentable {
     var relativePath = ""
     var onCursor: (Int) -> Void = { _ in }
     var action: EditorAction? = nil
+    var wrap=true
+    var lineNumbers=true
+    var pageGuide=false
     private var grammar: TreeSitterLanguage? {
         switch language {
         case .python: return .python
@@ -42,7 +45,10 @@ struct CodeEditor: UIViewRepresentable {
         } else { view.text = text }
         // DefaultTheme uses appearance-sensitive foreground colors. Keep the canvas in the same appearance.
         view.backgroundColor = .systemBackground
-        view.showLineNumbers = true
+        view.showLineNumbers = lineNumbers
+        view.isLineWrappingEnabled=wrap
+        view.showPageGuide=pageGuide
+        view.pageGuideColumn=80
         view.autocorrectionType = .no
         view.autocapitalizationType = .none
         view.smartQuotesType = .no
@@ -67,6 +73,9 @@ struct CodeEditor: UIViewRepresentable {
     func updateUIView(_ container: UIView, context: Context) {
         guard let view = context.coordinator.activeView else { return }
         context.coordinator.parent = self
+        if view.showLineNumbers != lineNumbers {view.showLineNumbers=lineNumbers}
+        if view.isLineWrappingEnabled != wrap {view.isLineWrappingEnabled=wrap}
+        if view.showPageGuide != pageGuide {view.showPageGuide=pageGuide}
         if view.text != text { view.text = text }
         if let action,context.coordinator.lastAction != action.id {
             context.coordinator.lastAction=action.id
@@ -249,10 +258,11 @@ struct BasicCodeEditor: UIViewRepresentable {
     var relativePath = ""
     var onCursor: (Int) -> Void = { _ in }
     var action: EditorAction? = nil
+    var fontSize=15.0
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
-        view.font = .monospacedSystemFont(ofSize: 15, weight: .regular)
+        view.font = .monospacedSystemFont(ofSize: CGFloat(max(11,min(24,fontSize))), weight: .regular)
         view.backgroundColor = .systemBackground
         view.textColor = .label
         view.tintColor = .systemBlue
@@ -269,6 +279,8 @@ struct BasicCodeEditor: UIViewRepresentable {
     }
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.parent = self
+        let size=CGFloat(max(11,min(24,fontSize)))
+        if view.font?.pointSize != size {view.font = .monospacedSystemFont(ofSize:size,weight:.regular)}
         if view.text != text { view.text = text }
         if let action,context.coordinator.lastAction != action.id {
             context.coordinator.lastAction=action.id

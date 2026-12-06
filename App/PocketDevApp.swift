@@ -20,6 +20,20 @@ struct WorkspaceView: View {
     let documents:URL
     let switchProject:(String)->Void
     @State private var showProjects=false
+    @State private var showEditorSettings=false
+    @State private var showSnippets=false
+    @State private var snippetFile:URL?
+    @State private var snippetSnapshot=""
+    @State private var pendingSnippet:String?
+    @State private var showJSONFormat=false
+    @State private var formatFile:URL?
+    @State private var formatSnapshot=""
+    @AppStorage("editorAppearance") private var editorAppearance="system"
+    @AppStorage("editorFontSize") private var editorFontSize=15.0
+    @AppStorage("editorWrap") private var editorWrap=true
+    @AppStorage("editorLineNumbers") private var editorLineNumbers=true
+    @AppStorage("editorPageGuide") private var editorPageGuide=false
+    @AppStorage("editorIndentWidth") private var editorIndentWidth=4
     @State private var showFind=false
     @State private var findSnapshot=""
     @State private var findFile:URL?
@@ -162,6 +176,24 @@ struct WorkspaceView: View {
         }
         .sheet(isPresented:$showCompactChat) { NavigationStack { chatPane.navigationTitle("AI Chat").toolbar{Button("Done"){showCompactChat=false}} } }
         .sheet(isPresented:$showQuickOpen) { QuickOpenView(paths:files.map{relativeName($0)},open:openPath) }
+        .preferredColorScheme(editorAppearance=="light" ? .light:editorAppearance=="dark" ? .dark:nil)
+        .sheet(isPresented:$showEditorSettings){EditorPreferencesView()}
+        .sheet(isPresented:$showSnippets,onDismiss:{
+            let value=pendingSnippet;pendingSnippet=nil
+            if let value,let file=snippetFile,loaded==file,selected==file,!preview,
+               Data(source.utf8)==Data(snippetSnapshot.utf8){
+                primaryAction=EditorAction(kind:.insert(value))
+            }else if value != nil{error="File changed. Open snippets again."}
+            snippetFile=nil;snippetSnapshot=""
+        }){EditorSnippetsView(insert:{pendingSnippet=$0})}
+        .sheet(isPresented:$showJSONFormat){
+            if let file=formatFile{
+                JSONFormatView(source:formatSnapshot,indent:[2,4,8].contains(editorIndentWidth) ? editorIndentWidth:4,apply:{replacement in
+                    guard loaded==file,selected==file,Data(source.utf8)==Data(formatSnapshot.utf8) else{return false}
+                    source=replacement;cursorOffset=0;editorJump=EditorJump(line:1);return true
+                })
+            }
+        }
         .sheet(isPresented:$showSplitPicker){QuickOpenView(paths:files.filter{$0 != selected && $0.pathExtension.lowercased() != "wasm"}.map{relativeName($0)},open:openSplitPath)}
         .sheet(isPresented:$showFind){
             if let file=findFile {
@@ -386,6 +418,9 @@ struct WorkspaceView: View {
                             Toggle("Continue indentation", isOn: $smartIndent)
                             Toggle("Pair brackets", isOn: $pairBrackets)
                             Toggle("Coding keys",isOn:$showKeyStrip)
+                            Button("Editor settings"){showEditorSettings=true}
+                            Button("Insert snippet"){openSnippets()}.disabled(loaded != selected || preview || selected.pathExtension.lowercased()=="wasm")
+                            if selected.pathExtension.lowercased()=="json"{Button("Format JSON"){openJSONFormat()}}
                             Button("Open second editor"){showSplitPicker=true}
                             if splitFile != nil {
                                 Toggle("Stack editors vertically",isOn:$splitVertical)
@@ -450,14 +485,14 @@ struct WorkspaceView: View {
                         }.frame(maxWidth:.infinity,maxHeight:.infinity)
                     } else if preview { WebPreview(file: selected, root: root) }
                     else if loaded == selected {
-                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction).id(selected) }
-                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction).id(selected) }
+                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide).id(selected) }
+                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction,fontSize:editorFontSize).id(selected) }
                     }
                     #else
                     if preview { WebPreview(file: selected, root: root) }
                     else if loaded == selected {
-                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction).id(selected) }
-                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction).id(selected) }
+                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide).id(selected) }
+                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction,fontSize:editorFontSize).id(selected) }
                     }
                     #endif
 
@@ -476,8 +511,8 @@ struct WorkspaceView: View {
                     Button{_=saveSplit()}label:{Image(systemName:"square.and.arrow.down").accessibilityLabel("Save second file")}
                     Button{if saveSplit(){clearSplit()}}label:{Image(systemName:"xmark").accessibilityLabel("Close second editor")}
                 }.padding(8).background(.bar)
-                if advancedEditor {CodeEditor(text:$splitSource,language:.detect(file),indexDatabase:indexDatabase,relativePath:relativeName(file),onCursor:{splitCursor=$0},action:secondaryAction).id(file)}
-                else {BasicCodeEditor(text:$splitSource,smartIndent:smartIndent,pairBrackets:pairBrackets,language:.detect(file),indexDatabase:indexDatabase,relativePath:relativeName(file),onCursor:{splitCursor=$0},action:secondaryAction).id(file)}
+                if advancedEditor {CodeEditor(text:$splitSource,language:.detect(file),indexDatabase:indexDatabase,relativePath:relativeName(file),onCursor:{splitCursor=$0},action:secondaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide).id(file)}
+                else {BasicCodeEditor(text:$splitSource,smartIndent:smartIndent,pairBrackets:pairBrackets,language:.detect(file),indexDatabase:indexDatabase,relativePath:relativeName(file),onCursor:{splitCursor=$0},action:secondaryAction,fontSize:editorFontSize).id(file)}
                 if showKeyStrip {EditorKeyStrip{secondaryAction=EditorAction(kind:$0)}}
                 let position=EditorFind.position(splitSource,offset:splitCursor)
                 Text("Ln \(position.line), Col \(position.column)").font(.caption2).foregroundStyle(.secondary)
@@ -504,6 +539,14 @@ struct WorkspaceView: View {
             try Data(splitSource.utf8).write(to:file,options:.atomic);splitOriginal=splitSource;indexRevision=UUID();return true
         }catch{self.error="Second editor: "+error.localizedDescription;return false}
     }
+    private func openSnippets(){
+        guard let loaded,loaded==selected,!preview,loaded.pathExtension.lowercased() != "wasm" else{return}
+        snippetFile=loaded;snippetSnapshot=source;pendingSnippet=nil;showSnippets=true
+    }
+    private func openJSONFormat(){
+        guard let loaded,loaded==selected,loaded.pathExtension.lowercased()=="json" else{return}
+        formatFile=loaded;formatSnapshot=source;showJSONFormat=true
+    }
     private func openFind(){
         guard let loaded,loaded==selected,loaded.pathExtension.lowercased() != "wasm" else{return}
         findSnapshot=source;findFile=loaded;showFind=true
@@ -521,12 +564,15 @@ struct WorkspaceView: View {
             .init("Toggle terminal","terminal"){showCommands.toggle()},
             .init("Toggle AI chat","sparkles","⇧⌘I"){toggleChat()},
             .init("Run diagnostics","stethoscope"){if save(){showDiagnostics=true}},
-            .init("Refresh explorer","arrow.clockwise"){refresh()}
+            .init("Refresh explorer","arrow.clockwise"){refresh()},
+            .init("Editor settings","gearshape"){showEditorSettings=true}
         ]
         #if NATIVE_GIT
         items.append(.init("Source Control","arrow.triangle.branch"){if save(){showGit=true}})
         #endif
         if loaded != nil {
+            items.append(.init("Insert snippet","text.badge.plus"){openSnippets()})
+            if loaded?.pathExtension.lowercased()=="json"{items.append(.init("Format JSON","curlybraces"){openJSONFormat()})}
             items.append(.init("Open second editor","rectangle.split.2x1"){showSplitPicker=true})
             items.append(.init("Find and Replace","magnifyingglass","⌘F"){openFind()})
             items.append(.init("Go to line","number"){lineInput="";showGoTo=true})

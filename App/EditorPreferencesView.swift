@@ -1,0 +1,123 @@
+import SwiftUI
+
+struct EditorPreferencesView:View {
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("editorAppearance") private var appearance="system"
+    @AppStorage("editorFontSize") private var fontSize=15.0
+    @AppStorage("editorWrap") private var wrap=true
+    @AppStorage("editorLineNumbers") private var lineNumbers=true
+    @AppStorage("editorPageGuide") private var pageGuide=false
+    @AppStorage("editorIndentWidth") private var indent=4
+    @AppStorage("editorKeyStrip") private var keys=true
+    var body:some View {
+        NavigationStack {
+            Form {
+                Picker("Workspace appearance",selection:$appearance){
+                    Text("System").tag("system")
+                    Text("Light").tag("light")
+                    Text("Dark").tag("dark")
+                }
+                Section("Editor"){
+                    LabeledContent("Font size (basic editor)",value:String(Int(fontSize)))
+                    Slider(value:$fontSize,in:11...24,step:1)
+                    Toggle("Wrap long lines (Runestone)",isOn:$wrap)
+                    Toggle("Line numbers (Runestone)",isOn:$lineNumbers)
+                    Toggle("80-column guide (Runestone)",isOn:$pageGuide)
+                    Picker("Indent key / JSON format",selection:$indent){
+                        ForEach([2,4,8],id:\.self){Text("\($0) spaces").tag($0)}
+                    }
+                    Toggle("Coding key strip",isOn:$keys)
+                }
+                Section("Preview"){
+                    Text("def hello():\n    print(\"Hello, PocketDev\")").font(.system(size:CGFloat(fontSize),design:.monospaced))
+                }
+                Button("Restore defaults"){appearance="system";fontSize=15;wrap=true;lineNumbers=true;pageGuide=false;indent=4;keys=true}
+            }.navigationTitle("Editor Settings").toolbar{Button("Done"){dismiss()}}
+        }
+    }
+}
+
+struct EditorSnippetsView:View {
+    let insert:(String)->Void
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("editorSnippets") private var encoded="[]"
+    @State private var name=""
+    @State private var bodyText=""
+    @State private var error=""
+    @State private var editingName:String?
+    private var rows:[EditorProductivity.Snippet]{EditorProductivity.decodeSnippets(encoded)}
+    private let builtins:[EditorProductivity.Snippet]=[
+        .init(name:"Python main",body:"def main():\n    pass\n\nif __name__ == \"__main__\":\n    main()\n"),
+        .init(name:"Python function",body:"def function():\n    pass\n"),
+        .init(name:"JavaScript function",body:"function main() {\n    \n}\n"),
+        .init(name:"Rust main",body:"fn main() {\n    println!(\"Hello\");\n}\n"),
+        .init(name:"HTML skeleton",body:"<!DOCTYPE html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\"><title>Page</title></head>\n<body>\n</body>\n</html>\n")
+    ]
+    var body:some View {
+        NavigationStack {
+            Form {
+                Section("My snippets"){
+                    ForEach(rows){row in
+                        VStack(alignment:.leading){
+                            Button(row.name){insert(row.body);dismiss()}
+                            Text(row.body).font(.caption.monospaced()).lineLimit(2)
+                            HStack{
+                                Button("Edit"){editingName=row.name;name=row.name;bodyText=row.body}
+                                Button("Delete",role:.destructive){store(rows.filter{$0.name != row.name})}
+                            }.buttonStyle(.borderless)
+                        }.buttonStyle(.borderless)
+                    }
+                }
+                Section(editingName==nil ? "Create snippet":"Edit snippet"){
+                    TextField("Name",text:$name)
+                    TextEditor(text:$bodyText).font(.body.monospaced()).frame(minHeight:100)
+                    Button("Save snippet"){
+                        let next=rows.filter{$0.name != editingName}+[.init(name:name,body:bodyText)]
+                        if store(next){name="";bodyText="";editingName=nil}
+                    }
+                    if editingName != nil {Button("Cancel edit"){name="";bodyText="";editingName=nil}}
+                    if !error.isEmpty{Text(error).font(.caption).foregroundStyle(.red)}
+                    Text("Up to 64 local snippets, each up to 4 KiB. Do not store credentials or secrets.").font(.caption)
+                }
+                Section("Built-in examples"){
+                    ForEach(builtins){row in Button(row.name){insert(row.body);dismiss()}}
+                }
+            }.navigationTitle("Snippets").toolbar{Button("Done"){dismiss()}}
+        }
+    }
+    @discardableResult private func store(_ rows:[EditorProductivity.Snippet])->Bool{
+        do{encoded=try EditorProductivity.encodeSnippets(rows);error="";return true}
+        catch{self.error=error.localizedDescription;return false}
+    }
+}
+
+struct JSONFormatView:View {
+    let source:String
+    let indent:Int
+    let apply:(String)->Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var candidate:String?
+    @State private var error=""
+    var body:some View {
+        NavigationStack{
+            Form{
+                if let candidate {
+                    Section("Review JSON formatting"){
+                        Text(AgentProtocol.preview(before:source,after:candidate)).font(.caption.monospaced()).textSelection(.enabled)
+                        DisclosureGroup("Full result"){Text(candidate).font(.caption.monospaced()).textSelection(.enabled)}
+                        Button("Apply to editor"){if apply(candidate){dismiss()}else{error="File changed. Reopen formatter."}}
+                    }
+                }else if error.isEmpty{ProgressView("Validating and formatting…")}
+                if !error.isEmpty{Text(error).foregroundStyle(.red)}
+                Text("Formats whitespace outside strings only. Key order, duplicate keys, number spelling and escapes remain unchanged.").font(.caption)
+            }.navigationTitle("Format JSON").toolbar{Button("Done"){dismiss()}}
+            .task{
+                let work=Task.detached(priority:.userInitiated){try EditorProductivity.formatJSON(source,indent:indent)}
+                do{
+                    let value=try await withTaskCancellationHandler{try await work.value}onCancel:{work.cancel()}
+                    if !Task.isCancelled{candidate=value}
+                }catch{if !Task.isCancelled{self.error=error.localizedDescription}}
+            }
+        }
+    }
+}
