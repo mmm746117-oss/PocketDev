@@ -400,6 +400,21 @@ enum DiagnosticSuite {
             try require(decoded==rows && formatted=="{\n  \"a\": 1e+03,\n  \"a\": -0\n}\n","Snippet persistence or JSON token preservation failure")
             return "Snippet serialization and whitespace-only JSON formatting verified."
         })
+        results.append(await check("Workspace replacement and tab session isolation") {
+            let folder=root.appendingPathComponent("replace-fixture",isDirectory:true)
+            try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+            try Data("cat CAT scatter".utf8).write(to:folder.appendingPathComponent("a.py"))
+            try Data("cat".utf8).write(to:folder.appendingPathComponent("b.py"))
+            let plan=try WorkspaceReplace.prepare(root:folder,query:"cat",options:.init(wholeWord:true),replacement:"dog")
+            try require(!plan.limited && plan.changes.count==2,"Replacement plan mismatch")
+            try WorkspaceReplace.apply(root:folder,plan:plan,selected:["a.py"])
+            let actual=try String(contentsOf:folder.appendingPathComponent("a.py"),encoding:.utf8)
+            let other=try String(contentsOf:folder.appendingPathComponent("b.py"),encoding:.utf8)
+            let session=EditorSession.store("[]",project:"One",tabs:["a.py","b.py"],active:"a.py")
+            let restored=EditorSession.restore(session,project:"One",available:["b.py"])
+            try require(actual=="dog dog scatter" && other=="cat" && restored.tabs==["b.py"] && restored.active==nil,"Replacement or tab restoration mismatch")
+            return "Selective replacement and missing-path-safe session restoration verified."
+        })
         return results
     }
 }
