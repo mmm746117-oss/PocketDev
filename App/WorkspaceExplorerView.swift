@@ -7,7 +7,7 @@ struct WorkspaceExplorerView:View {
     let limited:Bool
     let select:(String)->Void
     let create:(String,Bool)->Void
-    let rename:(String)->Void
+    let relocate: (WorkspaceFiles.Entry, Bool) -> Void
     let remove:(WorkspaceFiles.Entry)->Void
     @State private var expanded:Set<String>=[]
     @State private var filter=""
@@ -53,7 +53,9 @@ struct WorkspaceExplorerView:View {
                         if item.directory {
                             Button("New file here",systemImage:"doc.badge.plus"){expanded.insert(item.path);create(item.path,false)}
                             Button("New folder here",systemImage:"folder.badge.plus"){expanded.insert(item.path);create(item.path,true)}
-                        } else { Button("Rename",systemImage:"pencil"){rename(item.path)} }
+                        }
+                        Button("Rename", systemImage: "pencil") { relocate(item, false) }
+                        Button("Move…", systemImage: "folder") { relocate(item, true) }
                         Button("Copy relative path",systemImage:"doc.on.doc"){UIPasteboard.general.string=item.path}
                         Button(item.directory ? "Move empty folder to Trash":"Move file to Trash",systemImage:"trash",role:.destructive){remove(item)}
                     }

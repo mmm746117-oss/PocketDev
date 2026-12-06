@@ -73,9 +73,10 @@ struct WorkspaceView: View {
     @State private var detailWidth:CGFloat=0
     @State private var dragStartWidth:Double?
     @State private var createFolderMode=false
-    @State private var renamePath:String?
-    @State private var renameName=""
-    @State private var showRename=false
+    @State private var relocationEntry: WorkspaceFiles.Entry?
+    @State private var relocationPath = ""
+    @State private var movingEntry = false
+    @State private var showRelocation = false
     @State private var deleteEntry:WorkspaceFiles.Entry?
     @State private var showDelete=false
     @State private var showTrash = false
@@ -136,9 +137,7 @@ struct WorkspaceView: View {
     }
     private var workspace:some View {
         NavigationSplitView(preferredCompactColumn: $compactColumn) {
-            WorkspaceExplorerView(entries:explorerEntries,selectedPath:selected.map{relativeName($0)},limited:explorerLimited,select:openPath,create:prepareCreate,rename:{path in
-                renamePath=path;renameName=(path as NSString).lastPathComponent;showRename=true
-            },remove:{item in deleteEntry=item;showDelete=true})
+            WorkspaceExplorerView(entries:explorerEntries,selectedPath:selected.map{relativeName($0)},limited:explorerLimited,select:openPath,create:prepareCreate,relocate:prepareRelocation,remove:{item in deleteEntry=item;showDelete=true})
             .navigationTitle(projectName)
             .toolbar {
                 Button { prepareCreate("",false) } label: { Image(systemName: "plus").accessibilityLabel("New file") }
@@ -263,10 +262,14 @@ struct WorkspaceView: View {
             Button("Create") { create() }
             Button("Cancel", role: .cancel) {}
         }
-        .alert("Rename file",isPresented:$showRename) {
-            TextField("New name",text:$renameName)
-            Button("Rename"){renameSelected()}
-            Button("Cancel",role:.cancel){}
+        .alert(movingEntry ? "Move item" : "Rename item", isPresented: $showRelocation) {
+            TextField(movingEntry ? "New relative path" : "New name", text: $relocationPath)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button(movingEntry ? "Move" : "Rename") { relocateSelected() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            if movingEntry { Text("Enter the destination path within this project, including the item name. The destination folder must already exist.") }
         }
         .confirmationDialog("Move \(deleteEntry?.path ?? "item") to Trash?",isPresented:$showDelete,titleVisibility:.visible){
             Button("Move to Trash",role:.destructive){deleteSelected()}
@@ -762,18 +765,33 @@ struct WorkspaceView: View {
         name=parent.isEmpty ? "":parent+"/"
         createFolderMode=folder;showCreate=true
     }
-    private func renameSelected() {
-        guard let path=renamePath,save() else{return}
-        guard let lease=RuntimeGate.shared.acquire() else{error="Another runtime is busy.";return}
-        defer{RuntimeGate.shared.release(lease)}
+    private func prepareRelocation(_ entry: WorkspaceFiles.Entry, _ move: Bool) {
+        relocationEntry = entry
+        movingEntry = move
+        relocationPath = move ? entry.path : entry.name
+        showRelocation = true
+    }
+
+    private func relocateSelected() {
+        guard let entry = relocationEntry, save() else { return }
+        guard let lease = RuntimeGate.shared.acquire() else { error = "Another runtime is busy."; return }
+        defer { RuntimeGate.shared.release(lease) }
         do {
-            let old=root.appendingPathComponent(path)
-            let new=try WorkspaceFiles.renameFile(root:root,path:path,newName:renameName)
-            tabs=tabs.map{$0==old ? new:$0}
-            if splitFile==old {splitFile=new}
-            if selected==old {selected=new}
+            let old = root.appendingPathComponent(entry.path, isDirectory: entry.directory)
+            let new: URL
+            if movingEntry {
+                new = try WorkspaceFiles.moveEntry(root: root, path: entry.path, destination: relocationPath, directory: entry.directory)
+            } else {
+                new = try WorkspaceFiles.renameEntry(root: root, path: entry.path, newName: relocationPath, directory: entry.directory)
+            }
+            func remap(_ url: URL) -> URL {
+                WorkspaceFiles.relocatedURL(url, from: old, to: new, directory: entry.directory)
+            }
+            tabs = tabs.map(remap)
+            splitFile = splitFile.map(remap)
+            selected = selected.map(remap)
             refresh()
-        }catch{self.error=error.localizedDescription}
+        } catch { self.error = error.localizedDescription }
     }
     private func deleteSelected() {
         guard let item=deleteEntry,save() else{return}

@@ -20,6 +20,40 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertThrowsError(try WorkspaceFiles.removeEntry(root:root,path:"../escape",directory:false))
         XCTAssertEqual(try WorkspaceFiles.explorer(root:root).files.count,2)
     }
+    func testMoveDirectoryRetargetsOpenPathsAndPreservesBytes() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let source = try WorkspaceFiles.create(root: root, path: "src/nested/main.py")
+        try Data("print(42)".utf8).write(to: source)
+        let unrelated = try WorkspaceFiles.create(root: root, path: "src-other/main.py")
+        _ = try WorkspaceFiles.createFolder(root: root, path: "archive")
+        let alias = root.appendingPathComponent("alias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: root.appendingPathComponent("archive"))
+
+        XCTAssertThrowsError(try WorkspaceFiles.moveEntry(root: root, path: "src", destination: "src/nested/child", directory: true))
+        XCTAssertThrowsError(try WorkspaceFiles.moveEntry(root: root, path: "src", destination: "alias/src", directory: true))
+        XCTAssertThrowsError(try WorkspaceFiles.moveEntry(root: root, path: "src", destination: "ARCHIVE", directory: true))
+        XCTAssertThrowsError(try WorkspaceFiles.moveEntry(root: root, path: "src", destination: "missing/src", directory: true))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+
+        let target = try WorkspaceFiles.moveEntry(root: root, path: "src", destination: "archive/src", directory: true)
+        let original = root.appendingPathComponent("src", isDirectory: true)
+        let remapped = WorkspaceFiles.relocatedURL(source, from: original, to: target, directory: true)
+        XCTAssertEqual(remapped.path, target.appendingPathComponent("nested/main.py").path)
+        XCTAssertEqual(try String(contentsOf: remapped, encoding: .utf8), "print(42)")
+        XCTAssertEqual(WorkspaceFiles.relocatedURL(unrelated, from: original, to: target, directory: true), unrelated)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
+
+        let renamed = try WorkspaceFiles.renameEntry(root: root, path: "archive/src", newName: "code", directory: true)
+        let renamedFile = renamed.appendingPathComponent("nested/main.py")
+        XCTAssertEqual(try String(contentsOf: renamedFile, encoding: .utf8), "print(42)")
+        let movedFile = try WorkspaceFiles.moveEntry(root: root, path: "archive/code/nested/main.py", destination: "main.py", directory: false)
+        XCTAssertEqual(try String(contentsOf: movedFile, encoding: .utf8), "print(42)")
+        XCTAssertThrowsError(try WorkspaceFiles.moveEntry(root: root, path: "main.py", destination: "../outside.py", directory: false))
+    }
+
     func testWorkspaceAndCommands() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

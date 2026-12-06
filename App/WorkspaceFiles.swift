@@ -86,16 +86,43 @@ enum WorkspaceFiles {
         try FileManager.default.createDirectory(at:result,withIntermediateDirectories:false)
         return result
     }
-    static func renameFile(root:URL,path:String,newName:String)throws->URL {
-        let parts=try components(newName)
-        guard parts.count==1 else { throw CocoaError(.fileWriteInvalidFileName) }
-        let file=try existing(root:root,path:path,directory:false)
-        let dest=file.deletingLastPathComponent().appendingPathComponent(parts[0])
-        guard dest != file,!FileManager.default.fileExists(atPath:dest.path),
-              (try? dest.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink) != true else { throw CocoaError(.fileWriteFileExists) }
-        try FileManager.default.moveItem(at:file,to:dest)
-        return dest
+    static func renameFile(root: URL, path: String, newName: String) throws -> URL {
+        try renameEntry(root: root, path: path, newName: newName, directory: false)
     }
+
+    static func renameEntry(root: URL, path: String, newName: String, directory: Bool) throws -> URL {
+        let names = try components(newName)
+        guard names.count == 1 else { throw CocoaError(.fileWriteInvalidFileName) }
+        let parent = try components(path).dropLast()
+        return try moveEntry(root: root, path: path, destination: (Array(parent) + names).joined(separator: "/"), directory: directory)
+    }
+
+    static func moveEntry(root: URL, path: String, destination: String, directory: Bool) throws -> URL {
+        let item = try existing(root: root, path: path, directory: directory)
+        let parts = try components(destination)
+        let base = root.resolvingSymlinksInPath().standardizedFileURL
+        let parent = parts.count == 1 ? base : try existing(root: base, path: parts.dropLast().joined(separator: "/"), directory: true)
+        let parentPath = parent.resolvingSymlinksInPath().standardizedFileURL.path
+        guard !directory || (parentPath != item.path && !parentPath.hasPrefix(item.path + "/")) else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        let name = parts[parts.count - 1]
+        let siblings = try FileManager.default.contentsOfDirectory(atPath: parent.path)
+        guard !siblings.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else {
+            throw CocoaError(.fileWriteFileExists)
+        }
+        let target = parent.appendingPathComponent(name, isDirectory: directory)
+        try FileManager.default.moveItem(at: item, to: target)
+        return target
+    }
+
+    static func relocatedURL(_ file: URL, from original: URL, to destination: URL, directory: Bool) -> URL {
+        if file.path == original.path { return destination }
+        let prefix = original.path + "/"
+        guard directory, file.path.hasPrefix(prefix) else { return file }
+        return destination.appendingPathComponent(String(file.path.dropFirst(prefix.count)), isDirectory: false)
+    }
+
     static func removeEntry(root:URL,path:String,directory:Bool)throws {
         let item=try existing(root:root,path:path,directory:directory)
         if directory {
