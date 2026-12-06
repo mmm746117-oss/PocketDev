@@ -1,2 +1,7 @@
 # Build guide
-Open Actions > Build unsigned IPA > Run workflow on main. Check included macOS runner allowance before running; private repository minutes may count against quota. Download the artifact ZIP, extract the IPA. This is unsigned, not directly installable; use compatible signing/sideloading tooling. LiveContainer launch is unverified. Local Mac alternative: install XcodeGen, run xcodegen generate, open PocketDev.xcodeproj. No successful build recorded yet.
+
+PocketDev's combined native device workflow builds an unsigned IPA on macOS. Build #49 has recorded iPad diagnostic evidence; Build #50 is the most recent CI-qualified baseline at this checkpoint. Match results to the exact Git revision in PROJECT_STATUS.md.
+
+Use the **Build unsigned IPA** workflow when an integrated milestone is ready, following the reduced-CI policy in AGENTS.md. Select the intended revision and runtime flavor, confirm runner allowance, and download the versioned artifact after all jobs succeed. Keep the previously verified archive. The build and package checks are separate from signing, installation, LiveContainer launch and device acceptance. Use RELEASE_CHECKLIST.md for that acceptance.
+
+For the portable suite use `bash Scripts/test_core.sh` with Swift and SQLite development headers. A local Mac build needs Xcode and XcodeGen; choose the corresponding project spec and prepare its native dependencies using the workflow as the reference.
