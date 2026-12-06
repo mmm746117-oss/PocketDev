@@ -35,6 +35,9 @@ struct WorkspaceView: View {
     @AppStorage("editorPageGuide") private var editorPageGuide=false
     @AppStorage("editorIndentWidth") private var editorIndentWidth=4
     @State private var showFind=false
+    @State private var showWorkspaceReplace=false
+    @SceneStorage("projectEditorSessionsV1") private var sessionJSON="[]"
+    @State private var sessionRestored=false
     @State private var findSnapshot=""
     @State private var findFile:URL?
     @State private var showGoTo=false
@@ -250,6 +253,9 @@ struct WorkspaceView: View {
             SourceControlView(root: root, selectedPath: selected.map { relativeName($0) }, beforeRun: { save() }, afterSwitch: { selected = nil; loaded = nil; original = ""; source = ""; tabs=[]; clearSplit(); refresh() })
         }
         #endif
+        .sheet(isPresented:$showWorkspaceReplace){
+            WorkspaceReplaceView(root:root,apply:applyWorkspaceReplace)
+        }
         .sheet(isPresented: $showSearch) {
             WorkspaceSearchView(root: root) { match in
                 guard save() else { return }
@@ -348,6 +354,15 @@ struct WorkspaceView: View {
                 files = listing.files
                 explorerEntries=listing.entries;explorerLimited=listing.limited
                 workspaceReady = true
+                if !sessionRestored {
+                    sessionRestored=true
+                    if selected==nil && tabs.isEmpty && !listing.limited {
+                        let paths=Dictionary(listing.files.map{(relativeName($0),$0)},uniquingKeysWith:{first,_ in first})
+                        let state=EditorSession.restore(sessionJSON,project:projectName,available:Set(paths.keys))
+                        tabs=state.tabs.compactMap{paths[$0]}
+                        selected=state.active.flatMap{paths[$0]}
+                    }
+                }
                 indexRevision = UUID()
             } catch is CancellationError {} catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
@@ -392,8 +407,10 @@ struct WorkspaceView: View {
                 catch { source = ""; selectedReadError(error) }
             } else { source = ""; clearSplit(); compactColumn = .sidebar }
         }
+        .onChange(of:tabs){_,_ in persistSession()}
+        .onChange(of:selected){_,_ in persistSession()}
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { refresh() } else { _ = save(); fileRevision = UUID(); indexRevision = UUID() }
+            if phase == .active { refresh() } else { _ = save(); persistSession(); fileRevision = UUID(); indexRevision = UUID() }
         }
         .alert("Workspace error", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK") { error = nil }
@@ -426,6 +443,7 @@ struct WorkspaceView: View {
                                 Toggle("Stack editors vertically",isOn:$splitVertical)
                                 Button("Close second editor"){if saveSplit(){clearSplit()}}
                             }
+                            Button("Replace in workspace"){if save(){showWorkspaceReplace=true}}
                             Button("Find and Replace"){openFind()}.disabled(loaded != selected || selected.pathExtension.lowercased()=="wasm")
                             Button("Go to line"){lineInput="";showGoTo=true}.disabled(loaded != selected || selected.pathExtension.lowercased()=="wasm")
                             Button("Code outline") { showOutline = true }.disabled(loaded != selected)
@@ -547,6 +565,25 @@ struct WorkspaceView: View {
         guard let loaded,loaded==selected,loaded.pathExtension.lowercased()=="json" else{return}
         formatFile=loaded;formatSnapshot=source;showJSONFormat=true
     }
+    private func persistSession(){
+        guard sessionRestored else{return}
+        sessionJSON=EditorSession.store(sessionJSON,project:projectName,tabs:tabs.map{relativeName($0)},active:selected.map{relativeName($0)})
+    }
+    @MainActor private func applyWorkspaceReplace(_ plan:WorkspaceReplace.Plan,_ paths:Set<String>) async throws{
+        guard save(),let lease=RuntimeGate.shared.acquire() else{throw WorkspaceReplace.Failure(message:"Save both editors and stop running programs before applying.")}
+        defer{RuntimeGate.shared.release(lease)}
+        let base=root
+        try await Task.detached(priority:.utility){try WorkspaceReplace.apply(root:base,plan:plan,selected:paths)}.value
+        for change in plan.changes where paths.contains(change.path){
+            if let loaded,relativeName(loaded)==change.path,Data(source.utf8)==Data(change.before.utf8){
+                source=change.after;original=change.after;cursorOffset=0;editorJump=EditorJump(line:1)
+            }
+            if let splitFile,relativeName(splitFile)==change.path,Data(splitSource.utf8)==Data(change.before.utf8){
+                splitSource=change.after;splitOriginal=change.after;splitCursor=0
+            }
+        }
+        refresh();indexRevision=UUID()
+    }
     private func openFind(){
         guard let loaded,loaded==selected,loaded.pathExtension.lowercased() != "wasm" else{return}
         findSnapshot=source;findFile=loaded;showFind=true
@@ -560,6 +597,7 @@ struct WorkspaceView: View {
             .init("Switch project","folder"){showProjects=true},
             .init("Import file from Files","square.and.arrow.down"){showImport=true},
             .init("Search workspace","magnifyingglass"){if save(){showSearch=true}},
+            .init("Replace in workspace","arrow.left.arrow.right"){if save(){showWorkspaceReplace=true}},
             .init("Workspace symbols","list.bullet"){if save(){showSymbols=true}},
             .init("Toggle terminal","terminal"){showCommands.toggle()},
             .init("Toggle AI chat","sparkles","⇧⌘I"){toggleChat()},
