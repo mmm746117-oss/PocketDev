@@ -91,6 +91,7 @@ struct WorkspaceView: View {
     @State private var showInspection = false
     @State private var showLiveIntelligence = false
     @State private var showAgent = false
+    @State private var showProjectAgent=false
     @State private var showRemote = false
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -279,6 +280,9 @@ struct WorkspaceView: View {
         .sheet(isPresented:$showRemote) {
             if let loaded { RemoteRunView(path:relativeName(loaded),source:source,root:root,availablePaths:files.map{relativeName($0)}) }
         }
+        .sheet(isPresented:$showProjectAgent){
+            ProjectAgentView(root:root,paths:files.map{relativeName($0)},apply:applyProjectAgent)
+        }
         .sheet(isPresented:$showAgent) {
             if let loaded {
                 let snapshot = source
@@ -457,6 +461,7 @@ struct WorkspaceView: View {
                             Button("Live language intelligence…") { showLiveIntelligence = true }.disabled(loaded != selected || preview || CodeIntelligence.Language.detect(selected) == .plain)
                             Button("Remote execution…") { showRemote = true }.disabled(loaded != selected || preview || RemoteRunProtocol.Language.detect(relativeName(selected)) == nil)
                             Button("Open AI Chat…") { if horizontalSizeClass == .compact || detailWidth<490 {showCompactChat=true}else{showChat=true} }
+                            Button("Project Agent — create and edit files"){if save(){showProjectAgent=true}}
                             Button("Advanced Coding Agent…") { if saveSplit(){clearSplit();showAgent = true} }.disabled(loaded != selected || preview || selected.pathExtension.lowercased() == "wasm")
                             Button("Workspace symbols") { if save() { showSymbols = true } }
                         }
@@ -600,6 +605,21 @@ struct WorkspaceView: View {
         }
         refresh();indexRevision=UUID()
     }
+    @MainActor private func applyProjectAgent(_ plan:AgentProjectPlan.Plan,_ snapshots:[AgentContext.Snapshot],_ destinations:[String],_ paths:Set<String>) async throws{
+        guard save(),let lease=RuntimeGate.shared.acquire() else{throw AgentProjectPlan.Failure(message:"Save editors and stop running programs first.")}
+        defer{RuntimeGate.shared.release(lease)}
+        let base=root
+        try await Task.detached(priority:.utility){try AgentProjectPlan.apply(root:base,plan:plan,existing:snapshots,create:destinations,selected:paths)}.value
+        for change in plan.changes where paths.contains(change.path){
+            if let loaded,relativeName(loaded)==change.path,let before=snapshots.first(where:{$0.path==change.path}),Data(source.utf8)==Data(before.text.utf8){
+                source=change.replacement;original=change.replacement;cursorOffset=0;editorJump=EditorJump(line:1)
+            }
+            if let splitFile,relativeName(splitFile)==change.path,let before=snapshots.first(where:{$0.path==change.path}),Data(splitSource.utf8)==Data(before.text.utf8){
+                splitSource=change.replacement;splitOriginal=change.replacement;splitCursor=0
+            }
+        }
+        refresh();indexRevision=UUID()
+    }
     private func openFind(){
         guard let loaded,loaded==selected,loaded.pathExtension.lowercased() != "wasm" else{return}
         findSnapshot=source;findFile=loaded;showFind=true
@@ -617,6 +637,7 @@ struct WorkspaceView: View {
             .init("Workspace symbols","list.bullet"){if save(){showSymbols=true}},
             .init("Toggle terminal","terminal"){showCommands.toggle()},
             .init("Toggle AI chat","sparkles","⇧⌘I"){toggleChat()},
+            .init("Project Agent — create and edit files","wand.and.stars"){if save(){showProjectAgent=true}},
             .init("Run diagnostics","stethoscope"){if save(){showDiagnostics=true}},
             .init("Refresh explorer","arrow.clockwise"){refresh()},
             .init("Editor settings","gearshape"){showEditorSettings=true},
