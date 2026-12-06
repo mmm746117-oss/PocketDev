@@ -294,7 +294,7 @@ struct WorkspaceView: View {
             })
         }
         .sheet(isPresented:$showAgentTasks){
-            AgentTaskView(root:root,paths:files.map{relativeName($0)},beforeRun:{save()},afterRun:{refresh();indexRevision=UUID()})
+            AgentTaskView(root:root,paths:files.map{relativeName($0)},beforeRun:{save()},afterRun:{refresh();indexRevision=UUID()},applyRepairPlan:applyProjectAgent)
         }
         .sheet(isPresented:$showProjectAgent){
             ProjectAgentView(root:root,paths:files.map{relativeName($0)},apply:applyProjectAgent)
