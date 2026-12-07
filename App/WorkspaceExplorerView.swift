@@ -117,7 +117,7 @@ struct WorkspaceTabsView:View {
                         }.font(.caption).padding(8).background(selected==file ? Color.accentColor.opacity(0.17):Color.secondary.opacity(0.07)).id(file)
                     }
                 }
-            }.onChange(of:selected,initial:true){_,value in if let value{proxy.scrollTo(value,anchor:.center)}}
+            }.frame(height:44).onChange(of:selected,initial:true){_,value in if let value{proxy.scrollTo(value,anchor:.center)}}
         }
     }
 }

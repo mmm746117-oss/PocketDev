@@ -93,3 +93,7 @@ Source walkthrough of the routing follow-up found that available destinations ha
 
 ## UI refinement follow-up — 2026-12-07
 User screenshot shows root creation duplicated across toolbar/footer/Explorer menu, and chat switches taking persistent space. Candidate consolidates root creation and regular-width toolbar destinations, adds compact Explorer rows, moves AI mode/context into menus, and replaces persistent authorization switch with deliberate review/send confirmation. Appearance presets and accent controls are accessible in settings. Verify one root create control, compact navigation, no request on cancel or stale review, no automatic file upload in Ask, Edit active file requirement, Agent review, theme persistence and token preview. Source-only changes; simulator/device and interaction counts remain unverified.
+
+
+## Second screenshot follow-up — 2026-12-07
+Observed duplicate Explorer toggles, expanding tab strip, minimap width/lag report, and malformed AI replacement with literal escaped line separators. Candidate: one native toggle, fixed-height tabs, bounded asynchronous minimap ink and drag marker, guarded model output and session approval picker with undo. Verify keyboard and touch sidebar recovery, actual editor width and top blank area, minimap drag/frame times, escaped fixture rejection and valid literal escapes, manual versus auto edit, undo/stale protection, and session reset on provider/panel changes. No native/device verification yet.

@@ -16,7 +16,7 @@ enum AgentProtocol {
     }
     enum Mode: String, CaseIterable, Sendable { case explain = "Ask / explain", edit = "Propose edit", batch = "Propose multi-file edits" }
     enum Failure: Error, LocalizedError {
-        case endpoint, credential, model, limit, response, truncated, reasoningOnly, proposal, stale
+        case endpoint, credential, model, limit, response, truncated, reasoningOnly, proposal, stale, escapedLineBreaks
         var errorDescription: String? {
             switch self {
             case .endpoint: return "Invalid HTTPS provider endpoint."
@@ -28,6 +28,7 @@ enum AgentProtocol {
             case .reasoningOnly: return "The provider returned reasoning but no final answer. Try a larger token budget or a non-reasoning model."
             case .proposal: return "Response is not a valid complete-file edit proposal."
             case .stale: return "The editor changed since the request; edit not applied."
+            case .escapedLineBreaks: return "The model returned escaped line breaks instead of source lines. No edit applied. Retry the edit."
             }
         }
     }
@@ -125,7 +126,7 @@ enum AgentProtocol {
         }else{
         switch mode {
         case .explain: instruction = "Explain clearly and distinguish suggestions from actions. Do not claim you changed files or ran tests."
-        case .edit: instruction = "Reference files are read-only. Return ONLY JSON with exactly two string fields: explanation and replacement. replacement is the entire selected file, not a diff. Preserve unrelated code. No Markdown."
+        case .edit: instruction = "Reference files are read-only. Return ONLY JSON with exactly two string fields: explanation and replacement. replacement is the entire selected file, not a diff. Encode line breaks as normal JSON newline escapes exactly once, never literal backslash-n between statements. Preserve unrelated code. No Markdown."
         case .batch: instruction = "Return ONLY JSON with exactly explanation (string) and changes (array of objects with exactly path and replacement strings). Each replacement is an entire existing file. Only use exact paths supplied in selectedFile or referenceFiles. No create, delete, rename, command or Markdown. Preserve unrelated code and omit unchanged files."
         }
         }
@@ -231,7 +232,7 @@ enum AgentProtocol {
         return count
     }
 
-    static func proposal(_ text:String) throws -> Proposal {
+    static func proposal(_ text:String,path:String?=nil) throws -> Proposal {
         let data = Data(text.utf8)
         guard data.count <= 131072,
               let object = try JSONSerialization.jsonObject(with:data) as? [String:Any],
@@ -239,11 +240,36 @@ enum AgentProtocol {
               let explanation = object["explanation"] as? String, explanation.utf8.count <= 8192,
               let replacement = object["replacement"] as? String, replacement.utf8.count <= 65536,
               !replacement.contains("\0") else { throw Failure.proposal }
+        try validateReplacement(replacement,path:path)
         return Proposal(explanation:explanation,replacement:replacement)
     }
-    static func validateEdit(expected:String,current:String,replacement:String) throws {
+    static func validateEdit(expected:String,current:String,replacement:String,path:String?=nil) throws {
         guard Data(expected.utf8) == Data(current.utf8) else { throw Failure.stale }
+        try validateReplacement(replacement,path:path)
+    }
+    /// Detect the observed double-escaped one-line source failure without converting literal
+    /// escapes in strings. This is a conservative shape check, not a language parser.
+    static func validateReplacement(_ replacement:String,path:String?) throws {
         guard replacement.utf8.count <= 65536, !replacement.contains("\0") else { throw Failure.proposal }
+        guard let path, ["py","pyw","pyi","js","mjs","cjs","ts","tsx","swift","rs","c","cpp","h","hpp","java","go","rb","php","sh","bash"].contains((path as NSString).pathExtension.lowercased()) else { return }
+        let trimmed=replacement.trimmingCharacters(in:.newlines)
+        guard !trimmed.contains("\n"), !trimmed.contains("\r") else { return }
+        let bytes=Array(trimmed.utf8)
+        var quote:UInt8?=nil, i=0, escapedBreaks=0
+        while i<bytes.count {
+            let b=bytes[i]
+            if let current=quote {
+                if b==92 { i+=2;continue }
+                if b==current { quote=nil }
+            } else if b==34 || b==39 || b==96 {
+                quote=b
+            } else if b==92, i+1<bytes.count, bytes[i+1]==110 {
+                escapedBreaks+=1
+                if escapedBreaks>=2 { throw Failure.escapedLineBreaks }
+                i+=2;continue
+            }
+            i+=1
+        }
     }
     /// Bounded line-oriented preview: common prefix/suffix are collapsed. Not a patch.
     static func preview(before:String,after:String) -> String {

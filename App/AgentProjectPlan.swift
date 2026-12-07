@@ -73,6 +73,7 @@ enum AgentProjectPlan {
         guard !plan.changes.isEmpty,plan.changes.count<=8,plan.explanation.utf8.count<=8192 else{throw Failure(message:"Empty or oversized project proposal.")}
         for change in plan.changes{
             guard allowed.contains(Data(change.path.utf8)),seen.insert(change.path.lowercased()).inserted,change.replacement.utf8.count<=65536,!change.replacement.contains("\0") else{throw Failure(message:"Unauthorized or invalid change: "+change.path)}
+            try AgentProtocol.validateReplacement(change.replacement,path:change.path)
             bytes+=change.replacement.utf8.count
             guard bytes<=131072 else{throw Failure(message:"Proposal exceeds size limit.")}
         }

@@ -81,6 +81,14 @@ final class AgentProtocolTests: XCTestCase {
         try Data([0,1]).write(to:file)
         XCTAssertThrowsError(try AgentContext.read(root:root,path:"src/main.py"))
     }
+    func testEscapedReplacementGuard() throws {
+        XCTAssertThrowsError(try AgentProtocol.validateReplacement(#"import random\n\ndef main():\n    print(42)"#,path:"main.py"))
+        XCTAssertNoThrow(try AgentProtocol.validateReplacement("import random\n\ndef main():\n    print(42)\n",path:"main.py"))
+        XCTAssertNoThrow(try AgentProtocol.validateReplacement(#"print("a\nb\nc")"#,path:"main.py"))
+        XCTAssertNoThrow(try AgentProtocol.validateReplacement(#"literal\ntext\nexample"#,path:"notes.txt"))
+        XCTAssertThrowsError(try AgentProtocol.proposal(#"{"explanation":"fix","replacement":"import random\\n\\nprint(42)"}"#,path:"main.py"))
+    }
+
     func testEditValidationAndPreview() throws {
         let p = try AgentProtocol.proposal(#"{"explanation":"fix","replacement":"a\nc\n"}"#)
         XCTAssertEqual(p.replacement,"a\nc\n")

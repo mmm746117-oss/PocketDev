@@ -277,7 +277,7 @@ struct CodingAgentView: View {
                 try Task.checkCancellation()
                 let text = completion.text
                 usage = completion.usage
-                if operation == .edit { proposed = try AgentProtocol.proposal(text) }
+                if operation == .edit { proposed = try AgentProtocol.proposal(text,path:path) }
                 else if operation == .batch {
                     guard let active else { throw AgentProtocol.Failure.proposal }
                     let snapshots = [AgentContext.Snapshot(path:path,text:active)] + references

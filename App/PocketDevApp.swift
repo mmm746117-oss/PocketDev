@@ -859,7 +859,7 @@ struct WorkspaceView: View {
                     }
                     #endif
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
-                if editorOverview && splitFile==nil && detailWidth>=500 && loaded==selected && !preview && selected.pathExtension.lowercased() != "wasm" {
+                if editorOverview && splitFile==nil && (detailWidth - CGFloat(showChat ? (assistantWidth(for: detailWidth) ?? 0) : 0))>=500 && loaded==selected && !preview && selected.pathExtension.lowercased() != "wasm" {
                     Divider()
                     EditorOverviewView(source:source,activeLine:EditorFind.position(source,offset:cursorOffset).line,jump:{line in
                         if let offset=EditorFind.lineOffset(source,line:line){editorJump=EditorJump(line:line,offset:offset)}
@@ -1032,7 +1032,7 @@ struct WorkspaceView: View {
     private var activityActions: [WorkspaceActivity] {
         let entries = Dictionary(uniqueKeysWithValues: commands.map { ($0.id, $0) })
         let destinations: [(WorkspaceCommand, String)] = [
-            (.explorer, "Explorer"), (.search, "Workspace search"), (.git, "Source Control"),
+            (.search, "Workspace search"), (.git, "Source Control"),
             (.backends, "Run and debug"), (.terminal, "Terminal"), (.actions, "GitHub Actions"),
             (.chat, "AI assistant"), (.diagnostics, "Diagnostics"), (.settings, "Appearance & Editor")
         ]
@@ -1092,7 +1092,7 @@ struct WorkspaceView: View {
         WorkspaceChatView(projectName:projectName,session:$chatSession,root:root,availablePaths:orderedPaths,path:loaded.map{relativeName($0)},source:loaded != nil && loaded==selected && !preview && loaded?.pathExtension.lowercased() != "wasm" ? source:nil,
                           apply:{path,before,replacement in
             guard let loaded,selected==loaded,loaded.pathExtension.lowercased() != "wasm",relativeName(loaded)==path,
-                  (try? AgentProtocol.validateEdit(expected:before,current:source,replacement:replacement)) != nil else {return false}
+                  (try? AgentProtocol.validateEdit(expected:before,current:source,replacement:replacement,path:path)) != nil else {return false}
             source=replacement;editorJump=EditorJump(line:1);cursorOffset=0;return true
         },projectAgent: { openChatDestination(.project) },
                           advanced: { openChatDestination(.advanced) },

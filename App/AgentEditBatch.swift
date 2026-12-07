@@ -52,6 +52,7 @@ enum AgentEditBatch {
                   change.replacement.utf8.count <= 65536, !change.replacement.contains("\0") else {
                 throw AgentProtocol.Failure.proposal
             }
+            try AgentProtocol.validateReplacement(change.replacement,path:change.path)
             total += change.replacement.utf8.count
             guard total <= AgentContext.maxBytes else { throw AgentProtocol.Failure.limit }
             if Data(before.text.utf8) != Data(change.replacement.utf8) {

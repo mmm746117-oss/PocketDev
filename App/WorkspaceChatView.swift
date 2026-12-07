@@ -40,6 +40,9 @@ struct WorkspaceChatView:View {
     @State private var consent=false
     @State private var showSendReview=false
     @State private var reviewedInputs:[String]?
+    @State private var autoEdit=false
+    @State private var confirmAutoEdit=false
+    @State private var lastEdit: (before:AgentContext.Snapshot,after:String)?
     @State private var busy=false
     @State private var status=""
     @State private var task:Task<Void,Never>?
@@ -79,6 +82,12 @@ struct WorkspaceChatView:View {
             } message: {
                 Text(sendSummary)
             }
+            .alert("Allow automatic edits for this session?",isPresented:$confirmAutoEdit) {
+                Button("Allow auto edits") { autoEdit=true }
+                Button("Cancel",role:.cancel) {}
+            } message: {
+                Text("When you send a prompt, the selected context goes to the configured provider. Valid, current-file edits are applied to the editor without a second approval. No automatic command execution, file deletion or remote work. You can undo the last edit and return to manual review anytime.")
+            }
             .sheet(isPresented: $settings) { providerSettings }
             .sheet(isPresented: $showAttachments) { attachmentPicker }
             .sheet(isPresented: $reviewContext) { contextSheet }
@@ -96,6 +105,7 @@ struct WorkspaceChatView:View {
         .onAppear { syncScope() }
         .onChange(of: scope) { old, next in
             task?.cancel()
+            autoEdit=false;lastEdit=nil
             if old.provider != next.provider || old.endpoint != next.endpoint { key = "" }
             syncScope()
         }
@@ -108,7 +118,7 @@ struct WorkspaceChatView:View {
         .onChange(of: path) { _, _ in consent = false }
         .onChange(of: source) { _, _ in consent = false }
         .onChange(of: reviewContext) { _, visible in if !visible { contextPreview = "" } }
-        .onDisappear { task?.cancel(); key = ""; contextPreview = ""; partial = ""; reviewedInputs=nil; showSendReview=false }
+        .onDisappear { task?.cancel(); key = ""; contextPreview = ""; partial = ""; reviewedInputs=nil; showSendReview=false; autoEdit=false; lastEdit=nil }
     }
 
     private var chatHeader: some View {
@@ -149,6 +159,10 @@ struct WorkspaceChatView:View {
                     }
                     ForEach(turns.indices, id: \.self) { index in chatTurn(turns[index]) }
                     if let proposal, let captured { proposalReview(proposal, captured: captured) }
+                    if let checkpoint=lastEdit {
+                        Button("Undo last AI edit",systemImage:"arrow.uturn.backward") { undoEdit(checkpoint) }
+                            .font(.caption).disabled(busy || path != checkpoint.before.path || source != checkpoint.after)
+                    }
                     if busy && !partial.isEmpty { streamingProgress }
                     if let usage { Text(usage.summary).font(.caption2).foregroundStyle(.secondary) }
                     if !status.isEmpty { Text(status).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
@@ -184,6 +198,7 @@ struct WorkspaceChatView:View {
             }
             Button("Apply to editor") {
                 if apply(captured.path, captured.text, proposal.replacement) {
+                    lastEdit=(captured,proposal.replacement)
                     self.proposal = nil
                     self.captured = nil
                     status = "Applied. Save to write to disk."
@@ -260,12 +275,32 @@ struct WorkspaceChatView:View {
                 .accessibilityLabel("AI context")
                 Spacer(minLength:0)
                 Button {
-                    reviewedInputs=requestInputs
-                    showSendReview=true
+                    if autoEdit { consent=true;send() }
+                    else { reviewedInputs=requestInputs;showSendReview=true }
                 } label: { Image(systemName:"arrow.up.circle.fill").font(.title2).frame(minWidth:44,minHeight:44) }
                     .accessibilityLabel("Review and send").disabled(!canSend)
             }
+            HStack {
+                Menu {
+                    Button("Review edits",systemImage:"hand.raised") { autoEdit=false }
+                    Button("Auto edit this session",systemImage:"checkmark.shield") {
+                        if !autoEdit { confirmAutoEdit=true }
+                    }
+                } label: {
+                    Label(autoEdit ? "Auto edit" : "Review edits",systemImage:autoEdit ? "checkmark.shield" : "hand.raised")
+                        .font(.caption)
+                }.accessibilityLabel("AI permissions")
+                Spacer(minLength:0)
+                if !model.isEmpty { Text(model).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
+            }
         }.padding(10).disabled(busy)
+    }
+
+    private func undoEdit(_ checkpoint:(before:AgentContext.Snapshot,after:String)) {
+        if apply(checkpoint.before.path,checkpoint.after,checkpoint.before.text) {
+            lastEdit=nil
+            status="AI edit undone in editor. Save to write to disk."
+        } else { status="File changed. Undo not applied." }
     }
 
     private var attachmentPicker: some View {
@@ -287,7 +322,7 @@ struct WorkspaceChatView:View {
                 Button("NVIDIA Build preset"){provider = .compatible;endpoint="https://integrate.api.nvidia.com/v1/chat/completions";model="";key="";syncScope()}
                 Picker("Provider",selection:$provider){ForEach(AgentProtocol.Provider.allCases,id:\.self){Text($0.rawValue).tag($0)}}.onChange(of:provider){_,v in endpoint=v.defaultEndpoint;key="";syncScope()}
                 TextField("HTTPS endpoint",text:$endpoint).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(provider != .compatible).onChange(of:endpoint){_,_ in key="";syncScope()}
-                SecureField("API key",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled().onChange(of:key){_,_ in consent=false}
+                SecureField("API key",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled().onChange(of:key){_,_ in consent=false;autoEdit=false}
                 TextField("Model identifier",text:$model).textInputAutocapitalization(.never).autocorrectionDisabled()
                 AgentModelPicker(provider: $provider, endpoint: $endpoint, key: $key, model: $model)
                 Toggle("Stream responses",isOn:$streaming)
@@ -332,7 +367,7 @@ struct WorkspaceChatView:View {
             else if action==1{try AgentKeychain.save(key,provider:provider,endpoint:endpoint);status="Key saved."}
             else{try AgentKeychain.remove(provider:provider,endpoint:endpoint);key="";status="Key removed."}
         }catch{status=error.localizedDescription}
-        consent=false
+        consent=false;autoEdit=false
     }
     private func send(){
         guard !busy,consent,session.scope==scope else{return}
@@ -340,7 +375,7 @@ struct WorkspaceChatView:View {
         let q=prompt,p=provider,url=endpoint,k=key,m=model,limit=tokens,mode:AgentProtocol.Mode=edit ? .edit:.explain
         let snapshot:AgentContext.Snapshot? = includeFile && path != nil && source != nil ? .init(path:path!,text:source!):nil
         let history=includeHistory ? AgentContext.boundedHistory(turns):[]
-        let refs=attachments,useStream=streaming
+        let refs=attachments,useStream=streaming,applyAutomatically=autoEdit
         consent=false;busy=true;status="";proposal=nil;captured=nil;reviewed=false;partial="";usage=nil
         task=Task{@MainActor in
             defer{busy=false;partial=""}
@@ -352,8 +387,11 @@ struct WorkspaceChatView:View {
                 let text = completion.text
                 usage = completion.usage
                 if mode == .edit {
-                    let next=try AgentProtocol.proposal(text)
-                    proposal=next;captured=snapshot
+                    let next=try AgentProtocol.proposal(text,path:snapshot?.path)
+                    if applyAutomatically,autoEdit,let snapshot,apply(snapshot.path,snapshot.text,next.replacement) {
+                        lastEdit=(snapshot,next.replacement)
+                        status="AI edit applied. Save or run to write to disk."
+                    } else { proposal=next;captured=snapshot }
                     turns=Array((turns+[.init(question:q,answer:next.explanation)]).suffix(12))
                 }else{turns=Array((turns+[.init(question:q,answer:text)]).suffix(12))}
                 prompt=""
