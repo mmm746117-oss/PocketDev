@@ -37,3 +37,7 @@ Design cross-platform project/task formats and execution protocols; evaluate a W
 ## Final product engineering directive (owner, 2026-12-06)
 
 Audit against README.md, the applicable runtime/agent/release/testing guides and COMPLETION_MATRIX.md. Reconcile local work with remote refs and protect unpublished checkpoints. Update the matrix with feature-specific evidence through implementation, integration, security review, optimization, testing and release preparation. Continue along the next actionable milestone until an evidenced blocker or session limit. Preserve the native application, share portable contracts deliberately, and qualify the complete iPad-only self-development and interoperable Windows workflows before claiming production readiness.
+
+## UX qualification at major milestones
+
+Use the repository-scoped PocketDev UX evaluator at `.agents/skills/pocketdev-ux-evaluator/SKILL.md`. Track representative journeys and severity-ranked findings in UX_EVALUATION.md. Keep source walkthrough, simulator results, physical-device results and consented human feedback distinct. Verify before/after behavior on matched configurations where available. Run UI checks as a coherent milestone batch under the existing reduced-CI policy, then continue the product completion roadmap.

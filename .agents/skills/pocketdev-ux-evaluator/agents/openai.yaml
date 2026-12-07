@@ -1,0 +1,4 @@
+interface:
+  display_name: "PocketDev UX Evaluator"
+  short_description: "Evaluate and improve PocketDev workflows"
+  default_prompt: "Use $pocketdev-ux-evaluator to evaluate the current PocketDev milestone and ship the highest-impact verified UX improvement."

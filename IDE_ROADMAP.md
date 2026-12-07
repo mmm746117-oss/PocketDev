@@ -62,3 +62,7 @@ Known design constraints (not blanket reasons to abandon a feature):
 
 ## Build policy
 Continue accumulating compatible batches on main; do not advance build/ipa on every feature. Preserve #49 device-verified and #50 CI-qualified baseline, perform available portable tests/review, use exact-key dependency caching, then trigger one coherent integrated IPA gate when ready (corrective runs as needed). Native SwiftUI compilation remains pending until an actual Apple SDK build. Never claim work or test results not performed. No intermediate device installs unless essential.
+
+## UX and product acceptance
+
+At each major milestone apply the repository PocketDev UX evaluator, update UX_EVALUATION.md, and qualify representative workflows using current app builds and disposable fixtures where available. Record discoverability, completion, actions, duration, navigation errors, recovery, accessibility, clearly scoped backend behavior and user privacy. At release cover all major journeys and iPhone/iPad touch and keyboard layouts, plus Windows once the client exists. Use portable checks between milestones, opt-in simulator UI batches and physical iPad Air M1 measurement. The native build, device, human and performance qualification gates remain independent. Carry unresolved findings into the completion matrix and continue the existing feature sequence.

@@ -1,0 +1,45 @@
+# PocketDev UX evaluation
+
+## 2026-12-07 milestone baseline and changes
+
+Reference baseline: Build #52, native source commit 74f7435, CI qualified. Current candidate evaluated by source walkthrough and portable fixtures on Linux. iOS simulator/device, Windows, human studies and instrumented timings were unavailable this session. In-app timing and historical CI qualify only their original fixtures. No satisfaction or adoption measurement was collected.
+
+### Journey walkthroughs
+
+Actions below are counts of visible controls inferred from the route, starting from the stated screen. They exclude typing program text and have no elapsed-time, wrong-turn, unaided-discovery or participant evidence.
+
+| Start and task | Before | Candidate | Evidence / next acceptance |
+|---|---:|---:|---|
+| Saved supported source selected; run locally from a closed terminal, default runtime | 3 actions: open Commands, select runtime, run file | 1 action: Run file locally or ⌘↩ | Source estimate. Portable tests cover runtime resolution and stale selection. Execute Maestro first-program flow and evaluate output, focus, touch targets and keyboard on iPad and iPhone. |
+| Project Tasks open without a manifest | Generic load error and manual file/format reconstruction | 1 action creates and opens a valid starter; its task validates JSON | Source estimate and portable real-filesystem tests. Reopen Project Tasks and run the sample on device. |
+| Diagnostics results ready; export a low-disclosure report | No structured redacted export | 1 action opens a system save sheet for the summary | Serialization tests verify detail exclusion and optional feedback. Actual share/export UI needs simulator or device coverage. |
+
+Other roadmap journeys remain in the milestone rotation. Source walkthrough: project creation, Files import, Git clone/stage/push, editor/autocomplete, AI setup and reviewed edits, task review, and Trash recovery have app entry points. Public/authorized Git, live provider, and recovery behavior still require separate acceptance of the current build. Local model import, interactive debugger, GitHub job/artifact control, backend switching, and Windows continuation remain unavailable as complete journeys in the completion matrix. The main evaluator protocol covers evidence needed for each.
+
+### Competitor research
+
+Vendor docs describe workflow designs. Public issues are individual signals, with no estimate of frequency. Current research here is desk review.
+
+| Product | Observed documentation or public signal | PocketDev application |
+|---|---|---|
+| VS Code | Welcome walkthroughs and command discovery; separate [iPad web keybinding issue](https://github.com/microsoft/vscode/issues/233536) | Maintain a discoverable palette and a touch equivalent. Test physical keyboard on iPad. [Product docs](https://code.visualstudio.com/docs/editing/getting-started/tips-and-tricks) |
+| GitHub Codespaces | Exposes a Start action for a disconnected/stopped workspace. Client docs describe browser-specific troubleshooting. | Show the current backend and recovery action when adding hosted sessions. [Reconnect](https://docs.github.com/en/codespaces/troubleshooting/troubleshooting-your-connection-to-github-codespaces) |
+| Working Copy | Clone catalog and Files/iCloud interop guide | Keep clone destination and Files transfer predictable. [User guide](https://workingcopy.app/manual.html) |
+| Code App | First Python program guide, bundled runtimes and documented iOS limits; public issue list includes setting terminal directory as workspace | Surface supported local operations near the editor. Explain the current project/runtime. [Docs](https://code.thebaselab.com/) · [Issue list](https://github.com/thebaselab/codeapp/issues) |
+| Replit | Run action produces a console entry with command and output | Provide one file-run action with a terminal entry. [Console docs](https://docs.replit.com/features/workspace-tools/console) |
+| Cursor | Context-aware Tab suggestions and explicit keyboard acceptance | Preserve visible accept/dismiss and authority boundaries for future local inline AI. [Tab](https://cursor.com/en-US/tab) |
+| Xcode | Launch metric, accessibility audit and Instruments templates | Use a separate opt-in native simulator scheme and physical-device profiling. [XCUIAutomation](https://developer.apple.com/documentation/xcuiautomation) · [Instruments](https://developer.apple.com/tutorials/instruments) |
+
+### Issue tracker
+
+| Priority | Issue / affected perspectives | Frequency | Status and acceptance |
+|---|---|---|---|
+| S1 | First-run execution hidden behind runtime selection. Beginner, student, iPad/iPhone, keyboard. | Unknown | Shipped source change. Verify first output and exact interaction count on a dedicated iPad and iPhone. |
+| S1 | Detailed export may include runtime paths or logs. Beta and privacy-conscious users. | Unknown | Structured summary and separate explicit detailed export. Verify system save/share, inspect output and test accessibility. |
+| S2 | Project Tasks gave no useful entry point without setup. New and offline users. | Unknown | Starter and open-in-editor action implemented. Verify edit/reload and first task completion. |
+| S2 | Form sizes, hardware focus and discoverability unmeasured. Compact, keyboard/trackpad, VoiceOver and large-text users. | Unknown | Run the simulator accessibility audit, then evaluate voice/touch/keyboard on iPad and iPhone. |
+| S2 | Runtime backend and cross-device continuation workflows are incomplete. iPad-only, offline and lower-spec Windows users. | Unknown | Continue the execution backlog in the existing roadmap. Review runtime/cost/privacy before an Actions or Codespaces release. |
+
+### Verification and next measurements
+
+Run Maestro and the separate Xcode UX scheme on a disposable simulator only. The flows, selector presence, scheme declarations, screenshot comparator on synthetic PNGs, Swift parsing and portable fixtures were checked locally, while native test execution remains pending. Start the next device milestone with a paired Build #52/candidate first-program and recovery study on iPad Air 5 (M1). Add iPhone compact/large-text and VoiceOver. On Windows, establish a low-spec hardware baseline when a native client exists. Use the evaluator's performance protocol to collect startup, editing/autocomplete, scrolling, memory/index, terminal, inference and thermal/battery measurements. No speed, memory or battery improvement is inferred from the source walkthrough. Preserve reduced CI.

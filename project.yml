@@ -111,6 +111,15 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+  PocketDevUXTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UXTests/XCUI]
+    dependencies:
+      - target: PocketDev
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
   PocketDev:
     build:
@@ -119,3 +128,10 @@ schemes:
     test:
       targets:
         - PocketDevTests
+  PocketDevUX:
+    build:
+      targets:
+        PocketDev: all
+    test:
+      targets:
+        - PocketDevUXTests

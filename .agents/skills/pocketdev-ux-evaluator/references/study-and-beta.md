@@ -1,0 +1,8 @@
+# Moderator script and beta questionnaire
+
+1. Explain the scope, duration and data handling. Ask permission to observe and separately for recordings or quotes. Allow skipping or withdrawal. Use a synthetic workspace and an ephemeral test account only where authorized.
+2. Ask what device, editor, experience and input/assistive setup participants want to describe. Assign participant codes. Keep identities and project data out of the repo.
+3. Give one task at a time without naming the control. Examples: “Make this sample program print a message and show the result”, “Find the output of the failed test”, “Find where to see what code would be shared with an AI provider”, and “Recover the file that was just removed.”
+4. Watch without coaching. Record first action, wrong turns, number of actions, wall time and outcome. If stuck, give one neutral hint and mark the attempt assisted. Ask what they expected before showing the answer.
+5. Ask after each task: “Did you finish?”, “How easy was it (1 very difficult to 5 very easy)?”, “What was the biggest obstacle?”, and “Could you repeat or recover from this on your own?” Ask at the end what they prefer to use now, what one change would help, and whether they would try PocketDev again for a concrete task. Call this stated intent, not adoption.
+6. Offer the optional in-app summary export. Keep responses local unless participants choose to share. Review and redact free-form study notes/recordings before sharing; exclude source, credentials, paths, prompts and terminal output. Report sample size and distribution, unknowns and recruited profiles. Treat convenience samples as directional.

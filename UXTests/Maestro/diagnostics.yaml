@@ -1,0 +1,25 @@
+appId: com.pocketdev.workspace
+name: Find and run offline diagnostics
+---
+- launchApp:
+    clearState: true
+- tapOn:
+    id: workspace.command-palette
+- scrollUntilVisible:
+    element:
+      text: Run diagnostics
+    direction: DOWN
+- tapOn: Run diagnostics
+- tapOn:
+    id: diagnostics.run-offline
+- extendedWaitUntil:
+    visible:
+      text: '.*passed.*failed.*skipped.*'
+    timeout: 60000
+- scrollUntilVisible:
+    element:
+      id: diagnostics.export-summary
+    direction: DOWN
+- assertVisible:
+    id: diagnostics.export-summary
+- takeScreenshot: offline-diagnostics

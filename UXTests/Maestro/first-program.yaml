@@ -1,0 +1,25 @@
+appId: com.pocketdev.workspace
+name: Create and run a first local JavaScript file
+---
+- launchApp:
+    clearState: true
+- tapOn:
+    id: workspace.new-file
+- tapOn:
+    id: workspace.new-path
+- inputText: main.js
+- tapOn: Create
+- tapOn:
+    id: workspace.code-editor
+- inputText: "console.log('POCKETDEV_UX_OK')"
+- hideKeyboard
+- tapOn:
+    id: editor.run-local
+- tapOn:
+    id: terminal.options
+- tapOn: SwiftTerm output
+- extendedWaitUntil:
+    visible:
+      text: '(?s).*POCKETDEV_UX_OK.*'
+    timeout: 10000
+- takeScreenshot: first-program
