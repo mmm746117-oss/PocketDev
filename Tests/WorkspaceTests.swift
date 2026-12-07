@@ -2,6 +2,25 @@ import XCTest
 @testable import PocketDev
 
 final class WorkspaceTests: XCTestCase {
+    func testNestedFolderCreationWithSeparateParent() throws {
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        defer {try? FileManager.default.removeItem(at:root)}
+        _=try WorkspaceFiles.createFolder(root:root,path:"parent")
+        let child=try WorkspaceFiles.creationPath(parent:"parent",name:"  child  ")
+        XCTAssertEqual(child,"parent/child")
+        _=try WorkspaceFiles.createFolder(root:root,path:child)
+        _=try WorkspaceFiles.createFolder(root:root,path:WorkspaceFiles.creationPath(parent:child,name:"deep"))
+        let listing=try WorkspaceFiles.explorer(root:root)
+        XCTAssertEqual(WorkspaceFiles.visibleEntries(listing.entries,expanded:["parent",child]).map(\.path),
+                       ["parent","parent/child","parent/child/deep"])
+        XCTAssertThrowsError(try WorkspaceFiles.createFolder(root:root,path:"parent/CHILD"))
+        XCTAssertThrowsError(try WorkspaceFiles.creationPath(parent:"parent",name:"../escape"))
+        XCTAssertThrowsError(try WorkspaceFiles.creationPath(parent:"parent",name:""))
+        try FileManager.default.createSymbolicLink(at:root.appendingPathComponent("alias"),withDestinationURL:root.appendingPathComponent("parent"))
+        XCTAssertThrowsError(try WorkspaceFiles.createFolder(root:root,path:"alias/no"))
+    }
+
     func testExplorerFoldersAndSafeOperations() throws {
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)

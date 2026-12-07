@@ -91,11 +91,16 @@ enum WorkspaceFiles {
         guard item.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(base.path+"/") else { throw CocoaError(.fileWriteInvalidFileName) }
         return item
     }
+    static func creationPath(parent:String,name:String)throws->String {
+        let leaf=name.trimmingCharacters(in:.whitespacesAndNewlines)
+        let parts=try components(leaf)
+        let prefix=parent.isEmpty ? [] : try components(parent)
+        let result=(prefix+parts).joined(separator:"/")
+        _=try components(result)
+        return result
+    }
     static func createFolder(root:URL,path:String)throws->URL {
-        let parts=try components(path)
-        let base=root.resolvingSymlinksInPath().standardizedFileURL
-        let parent=parts.count==1 ? base : try existing(root:base,path:parts.dropLast().joined(separator:"/"),directory:true)
-        let result=parent.appendingPathComponent(parts.last!,isDirectory:true)
+        let result=try vacantDestination(root:root,path:path,directory:true)
         guard !FileManager.default.fileExists(atPath:result.path), (try? result.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink) != true else {throw CocoaError(.fileWriteFileExists)}
         try FileManager.default.createDirectory(at:result,withIntermediateDirectories:false)
         return result

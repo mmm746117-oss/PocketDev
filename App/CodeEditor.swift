@@ -48,6 +48,7 @@ struct CodeEditor: UIViewRepresentable {
     var relativePath = ""
     var onCursor: (Int) -> Void = { _ in }
     var onScroll: (CGPoint) -> Void = { _ in }
+    var overviewViewport:EditorOverviewViewport?=nil
     var action: EditorAction? = nil
     var wrap=true
     var lineNumbers=true
@@ -140,6 +141,7 @@ struct CodeEditor: UIViewRepresentable {
             if let view {
                 coordinator?.positionSuggestions(view)
                 coordinator?.parent.onScroll(view.contentOffset)
+                if let coordinator { coordinator.parent.overviewViewport?.report(view,path:coordinator.parent.relativePath) }
             }
         }
         return container
@@ -354,11 +356,15 @@ struct BasicCodeEditor: UIViewRepresentable {
     var relativePath = ""
     var onCursor: (Int) -> Void = { _ in }
     var onScroll: (CGPoint) -> Void = { _ in }
+    var overviewViewport:EditorOverviewViewport?=nil
     var action: EditorAction? = nil
     var fontSize=15.0
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
+        let view = OverviewTextView()
+        view.onLayout = { [weak coordinator=context.coordinator,weak view] in
+            if let view,let coordinator { coordinator.parent.overviewViewport?.report(view,path:coordinator.parent.relativePath) }
+        }
         view.accessibilityIdentifier = "workspace.code-editor"
         view.font = .monospacedSystemFont(ofSize: CGFloat(max(11,min(24,fontSize))), weight: .regular)
         view.backgroundColor = .systemBackground
@@ -419,6 +425,10 @@ struct BasicCodeEditor: UIViewRepresentable {
                 }
             }
         }
+    }
+    final class OverviewTextView:UITextView {
+        var onLayout:(()->Void)?
+        override func layoutSubviews(){super.layoutSubviews();onLayout?()}
     }
     final class Coordinator: NSObject, UITextViewDelegate {
         weak var activeView: UITextView?
@@ -482,7 +492,10 @@ struct BasicCodeEditor: UIViewRepresentable {
         }
         func textViewDidBeginEditing(_ textView: UITextView) { activeView = textView; schedule(textView) }
         func textViewDidEndEditing(_ textView: UITextView) { completionTask?.cancel(); clearSuggestions(); activeView = nil }
-        func scrollViewDidScroll(_ scrollView: UIScrollView) { parent.onScroll(scrollView.contentOffset) }
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            parent.onScroll(scrollView.contentOffset)
+            parent.overviewViewport?.report(scrollView,path:parent.relativePath)
+        }
         func textViewDidChangeSelection(_ textView: UITextView) { parent.onCursor(textView.selectedRange.location); schedule(textView) }
         var lastJump: UUID?
         var lastAction: UUID?

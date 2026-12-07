@@ -84,6 +84,9 @@ struct WorkspaceView: View {
     @State private var detailWidth:CGFloat=0
     @State private var dragStartWidth:Double?
     @State private var createFolderMode=false
+    @State private var createParent=""
+    @State private var explorerFolder=""
+    @State private var overviewViewport=EditorOverviewViewport()
     @State private var relocationEntry: WorkspaceFiles.Entry?
     @State private var relocationPath = ""
     @State private var entryAction: WorkspaceEntryAction = .rename
@@ -162,11 +165,15 @@ struct WorkspaceView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 Menu {
-                    Button("New file", systemImage:"doc.badge.plus") { prepareCreate("",false) }.accessibilityIdentifier("workspace.new-file")
-                    Button("New folder", systemImage:"folder.badge.plus") { prepareCreate("",true) }
+                    Button("New file", systemImage:"doc.badge.plus") { prepareCreate(explorerFolder,false) }.accessibilityIdentifier("workspace.new-file")
+                    Button("New folder", systemImage:"folder.badge.plus") { prepareCreate(explorerFolder,true) }
+                    if !explorerFolder.isEmpty {
+                        Button("Use project root",systemImage:"folder") { explorerFolder="" }
+                    }
                     Button("Import file", systemImage:"square.and.arrow.down") { showImport=true }
                 } label: { Image(systemName:"plus").accessibilityLabel("Create or import") }
                 .accessibilityIdentifier("workspace.create-menu")
+                .accessibilityHint(explorerFolder.isEmpty ? "Create in project root" : "Create in "+explorerFolder)
                 Button { showPalette=true } label: { Image(systemName:"command").accessibilityLabel("Command Palette") }.accessibilityIdentifier("workspace.command-palette").keyboardShortcut("p",modifiers:[.command,.shift])
                 Menu {
                     Button("Switch project",systemImage:"folder"){showProjects=true}
@@ -277,6 +284,8 @@ struct WorkspaceView: View {
                 .accessibilityIdentifier("workspace.new-path")
             Button("Create") { create() }
             Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Location: " + (createParent.isEmpty ? "Project root" : createParent))
         }
         .alert(entryAction.rawValue + " item", isPresented: $showRelocation) {
             TextField(entryAction == .rename ? "New name" : "New relative path", text: $relocationPath)
@@ -524,7 +533,7 @@ struct WorkspaceView: View {
         HStack(spacing: 0) {
             if horizontalSizeClass != .compact { WorkspaceActivityBar(actions: activityActions) }
             WorkspaceExplorerView(entries: explorerEntries, tree: explorerTree, selectedPath: selected.map { relativeName($0) },
-                                  limited: explorerLimited, select: openPath, create: prepareCreate,
+                                  limited: explorerLimited, targetFolder:$explorerFolder, select: openPath, create: prepareCreate,
                                   relocate: prepareRelocation, remove: { item in deleteEntry = item; showDelete = true })
             if horizontalSizeClass != .compact {
                 WorkspaceDivider(axis: .horizontal, title: "Resize Explorer", onDrag: resizeExplorer, onEnd: {
@@ -848,22 +857,20 @@ struct WorkspaceView: View {
                         }.frame(maxWidth:.infinity,maxHeight:.infinity)
                     } else if preview { WebPreview(file: selected, root: root) }
                     else if loaded == selected {
-                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0; captureViewport(selected, cursor: $0) }, onScroll: { captureViewport(selected, cursor: cursorOffset, scroll: $0) }, action:primaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide,fontSize:editorFontSize,syntaxPalette:editorSyntaxPalette,keywordHex:editorKeywordHex,stringHex:editorStringHex,commentHex:editorCommentHex,indentWidth:editorIndentWidth,pairBrackets:pairBrackets).id(selected) }
-                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0; captureViewport(selected, cursor: $0) }, onScroll: { captureViewport(selected, cursor: cursorOffset, scroll: $0) }, action:primaryAction,fontSize:editorFontSize).id(selected) }
+                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0; captureViewport(selected, cursor: $0) }, onScroll: { captureViewport(selected, cursor: cursorOffset, scroll: $0) }, overviewViewport:overviewViewport, action:primaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide,fontSize:editorFontSize,syntaxPalette:editorSyntaxPalette,keywordHex:editorKeywordHex,stringHex:editorStringHex,commentHex:editorCommentHex,indentWidth:editorIndentWidth,pairBrackets:pairBrackets).id(selected) }
+                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0; captureViewport(selected, cursor: $0) }, onScroll: { captureViewport(selected, cursor: cursorOffset, scroll: $0) }, overviewViewport:overviewViewport, action:primaryAction,fontSize:editorFontSize).id(selected) }
                     }
                     #else
                     if preview { WebPreview(file: selected, root: root) }
                     else if loaded == selected {
-                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0; captureViewport(selected, cursor: $0) }, onScroll: { captureViewport(selected, cursor: cursorOffset, scroll: $0) }, action:primaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide,fontSize:editorFontSize,syntaxPalette:editorSyntaxPalette,keywordHex:editorKeywordHex,stringHex:editorStringHex,commentHex:editorCommentHex,indentWidth:editorIndentWidth,pairBrackets:pairBrackets).id(selected) }
-                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0; captureViewport(selected, cursor: $0) }, onScroll: { captureViewport(selected, cursor: cursorOffset, scroll: $0) }, action:primaryAction,fontSize:editorFontSize).id(selected) }
+                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0; captureViewport(selected, cursor: $0) }, onScroll: { captureViewport(selected, cursor: cursorOffset, scroll: $0) }, overviewViewport:overviewViewport, action:primaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide,fontSize:editorFontSize,syntaxPalette:editorSyntaxPalette,keywordHex:editorKeywordHex,stringHex:editorStringHex,commentHex:editorCommentHex,indentWidth:editorIndentWidth,pairBrackets:pairBrackets).id(selected) }
+                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0; captureViewport(selected, cursor: $0) }, onScroll: { captureViewport(selected, cursor: cursorOffset, scroll: $0) }, overviewViewport:overviewViewport, action:primaryAction,fontSize:editorFontSize).id(selected) }
                     }
                     #endif
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
                 if editorOverview && splitFile==nil && (detailWidth - CGFloat(showChat ? (assistantWidth(for: detailWidth) ?? 0) : 0))>=500 && loaded==selected && !preview && selected.pathExtension.lowercased() != "wasm" {
                     Divider()
-                    EditorOverviewView(source:source,activeLine:EditorFind.position(source,offset:cursorOffset).line,jump:{line in
-                        if let offset=EditorFind.lineOffset(source,line:line){editorJump=EditorJump(line:line,offset:offset)}
-                    })
+                    EditorOverviewView(source:source,path:relativeName(selected),viewport:overviewViewport).id(selected)
                 }
             }
 
@@ -987,8 +994,8 @@ struct WorkspaceView: View {
         var items:[CommandPaletteView.Action]=[
             .init(.quickOpen){showQuickOpen=true},
             .init(.save){_=save()},
-            .init(.newFile){prepareCreate("",false)},
-            .init(.newFolder){prepareCreate("",true)},
+            .init(.newFile){prepareCreate(explorerFolder,false)},
+            .init(.newFolder){prepareCreate(explorerFolder,true)},
             .init(.projects){showProjects=true},
             .init(.importFile){showImport=true},
             .init(.trash){openTrash()},
@@ -1138,7 +1145,8 @@ struct WorkspaceView: View {
         if selected==file {selected=tabs.isEmpty ? nil:tabs[min(index,tabs.count-1)]}
     }
     private func prepareCreate(_ parent:String,_ folder:Bool) {
-        name=parent.isEmpty ? "":parent+"/"
+        createParent=parent
+        name=""
         createFolderMode=folder;showCreate=true
     }
     private func prepareRelocation(_ entry: WorkspaceFiles.Entry, _ action: WorkspaceEntryAction) {
@@ -1260,9 +1268,10 @@ struct WorkspaceView: View {
     }
     private func create() {
         guard save() else { return }
-        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            if createFolderMode { _=try WorkspaceFiles.createFolder(root:root,path:clean);name="";refresh() }
+            let clean=try WorkspaceFiles.creationPath(parent:createParent,name:name)
+            if !createParent.isEmpty { _=try WorkspaceFiles.existing(root:root,path:createParent,directory:true) }
+            if createFolderMode { _=try WorkspaceFiles.createFolder(root:root,path:clean);explorerFolder=clean;name="";refresh() }
             else { let url=try WorkspaceFiles.create(root:root,path:clean);name="";refresh();selected=url }
         }
         catch { self.error = error.localizedDescription }

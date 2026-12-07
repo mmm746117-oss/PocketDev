@@ -12,6 +12,7 @@ struct WorkspaceExplorerView:View {
     let tree: WorkspaceFiles.ExplorerTree
     let selectedPath:String?
     let limited:Bool
+    @Binding var targetFolder:String
     let select:(String)->Void
     let create:(String,Bool)->Void
     let relocate: (WorkspaceFiles.Entry, WorkspaceEntryAction) -> Void
@@ -49,8 +50,12 @@ struct WorkspaceExplorerView:View {
                 ForEach(visible) { item in
                     Button {
                         if item.directory {
+                            targetFolder=item.path
                             if expanded.contains(item.path){expanded.remove(item.path)}else{expanded.insert(item.path)}
-                        } else {select(item.path)}
+                        } else {
+                            targetFolder=item.path.split(separator:"/").dropLast().joined(separator:"/")
+                            select(item.path)
+                        }
                     } label:{
                         HStack(spacing:5) {
                             if item.directory { Image(systemName:expanded.contains(item.path) ? "chevron.down":"chevron.right").font(.system(size:9)).frame(width:12) }
@@ -65,11 +70,12 @@ struct WorkspaceExplorerView:View {
                     }.buttonStyle(.plain)
                     .listRowInsets(EdgeInsets(top:0,leading:10,bottom:0,trailing:8))
                     .listRowSeparator(.hidden)
-                    .listRowBackground(selectedPath==item.path ? Color.accentColor.opacity(0.18):Color.clear)
+                    .listRowBackground(selectedPath==item.path ? Color.accentColor.opacity(0.18):item.directory && targetFolder==item.path ? Color.accentColor.opacity(0.08):Color.clear)
+                    .accessibilityIdentifier("explorer.entry."+item.path)
                     .contextMenu {
                         if item.directory {
-                            Button("New file here",systemImage:"doc.badge.plus"){expanded.insert(item.path);create(item.path,false)}
-                            Button("New folder here",systemImage:"folder.badge.plus"){expanded.insert(item.path);create(item.path,true)}
+                            Button("New file here",systemImage:"doc.badge.plus"){targetFolder=item.path;expanded.insert(item.path);create(item.path,false)}
+                            Button("New folder here",systemImage:"folder.badge.plus"){targetFolder=item.path;expanded.insert(item.path);create(item.path,true)}
                         }
                         Button("Rename", systemImage: "pencil") { relocate(item, .rename) }
                         Button("Move…", systemImage: "folder") { relocate(item, .move) }
@@ -84,9 +90,25 @@ struct WorkspaceExplorerView:View {
         }
         .onChange(of:selectedPath,initial:true){_,path in
             guard let path else{return}
-            let parts=path.split(separator:"/")
-            for i in 1..<max(1,parts.count) { expanded.insert(parts.prefix(i).joined(separator:"/")) }
+            targetFolder=path.split(separator:"/").dropLast().joined(separator:"/")
+            revealAncestors(targetFolder,includingFolder:true)
         }
+        .onChange(of:targetFolder){_,folder in
+            // Reveal ancestors without reopening a folder the user just collapsed.
+            revealAncestors(folder,includingFolder:false)
+        }
+        .onChange(of:tree.folders){old,new in
+            if !targetFolder.isEmpty && !new.contains(targetFolder) { targetFolder="" }
+            if new.contains(targetFolder) && !old.contains(targetFolder) {
+                revealAncestors(targetFolder,includingFolder:true)
+            }
+        }
+    }
+    private func revealAncestors(_ folder:String,includingFolder:Bool) {
+        let parts=folder.split(separator:"/")
+        let count=includingFolder ? parts.count : max(0,parts.count-1)
+        guard count>0 else{return}
+        for i in 1...count { expanded.insert(parts.prefix(i).joined(separator:"/")) }
     }
     private func icon(_ name:String)->String {
         switch (name as NSString).pathExtension.lowercased() {

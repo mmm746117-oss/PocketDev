@@ -54,6 +54,23 @@ enum EditorSyntax: String, CaseIterable, Sendable {
 
 /// Bounded, sampled overview, not a second syntax-rendering editor.
 enum EditorOverview {
+    struct Viewport: Equatable, Sendable {
+        let progress:Double
+        let visibleFraction:Double
+        var topFraction:Double { progress*(1-visibleFraction) }
+        init(offset:Double,content:Double,visible:Double) {
+            guard offset.isFinite,content.isFinite,visible.isFinite,content>0,visible>0 else {
+                progress=0;visibleFraction=1;return
+            }
+            visibleFraction=min(1,visible/content)
+            let extent=max(0,content-visible)
+            progress=extent>0 ? max(0,min(1,offset/extent)):0
+        }
+        static func seek(y:Double,height:Double,marker:Double,anchor:Double)->Double {
+            guard y.isFinite,height.isFinite,marker.isFinite,anchor.isFinite,height>marker else{return 0}
+            return max(0,min(1,(y-anchor)/(height-marker)))
+        }
+    }
     struct Row: Sendable, Equatable {
         let line: Int
         let indent: Int

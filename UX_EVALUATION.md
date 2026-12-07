@@ -97,3 +97,7 @@ User screenshot shows root creation duplicated across toolbar/footer/Explorer me
 
 ## Second screenshot follow-up — 2026-12-07
 Observed duplicate Explorer toggles, expanding tab strip, minimap width/lag report, and malformed AI replacement with literal escaped line separators. Candidate: one native toggle, fixed-height tabs, bounded asynchronous minimap ink and drag marker, guarded model output and session approval picker with undo. Verify keyboard and touch sidebar recovery, actual editor width and top blank area, minimap drag/frame times, escaped fixture rejection and valid literal escapes, manual versus auto edit, undo/stale protection, and session reset on provider/panel changes. No native/device verification yet.
+
+
+## Third screenshot follow-up — 2026-12-07
+Nested creation: test long press folder then New folder here, enter only child name, verify parent and reveal; repeat with selected folder plus menu, nested child, root selection and duplicate rejection. Chat: test model long identifiers and narrow width, permission selection, keyboard and VoiceOver. Minimap: scroll native editor without moving caret, drag marker in both directions, switch files, resize terminal, rotate and toggle wrap; compare scroll performance and short/long documents on physical iPad. Source changes and fixtures only, not device-qualified.

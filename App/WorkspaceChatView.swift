@@ -240,13 +240,13 @@ struct WorkspaceChatView:View {
     }
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            if includeFile, let path, let source {
-                HStack(spacing: 4) {
+        VStack(alignment:.leading,spacing:10) {
+            if includeFile,let path,let source {
+                HStack(spacing:6) {
                     Button {
                         contextPreview=source
                         reviewContext=true
-                    } label: { Label(path, systemImage:"doc.text").lineLimit(1) }
+                    } label: { Label(path,systemImage:"doc.text").lineLimit(1) }
                     if !edit {
                         Button { includeFile=false } label: { Image(systemName:"xmark.circle.fill") }
                             .accessibilityLabel("Remove active file context")
@@ -254,52 +254,82 @@ struct WorkspaceChatView:View {
                 }.font(.caption)
             }
             if !attachments.isEmpty {
-                Button("\(attachments.count) attached files", systemImage:"paperclip") { showAttachments=true }.font(.caption)
+                Button("\(attachments.count) attached files",systemImage:"paperclip"){showAttachments=true}.font(.caption)
             }
-            TextField(edit ? "Describe an edit…" : "Ask about your code…", text:$prompt, axis:.vertical)
-                .font(.body).lineLimit(2...5).padding(8)
-                .background(Color.secondary.opacity(0.08), in:RoundedRectangle(cornerRadius:8))
+            if AgentProtocol.validKey(key) {
+                AgentModelPicker(provider:$provider,endpoint:$endpoint,key:$key,model:$model,
+                    title:model.isEmpty ? "Choose model":String(model.split(separator:"/").last ?? Substring(model)))
+                    .font(.caption).lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth:.infinity,alignment:.leading)
+                    .accessibilityLabel("Choose AI model. Current model: "+model)
+            }
+            TextField(edit ? "Describe an edit…" : "Ask about your code…",text:$prompt,axis:.vertical)
+                .font(.body).lineLimit(2...5).padding(10)
+                .background(Color.secondary.opacity(0.08),in:RoundedRectangle(cornerRadius:10))
                 .accessibilityIdentifier("chat.prompt")
-            HStack(spacing:8) {
-                Menu {
-                    Button("Ask", systemImage:"bubble.left") { edit=false;includeFile=false;consent=false }
-                    Button("Edit", systemImage:"pencil") { edit=true;includeFile=true;consent=false }.disabled(source == nil)
-                    Button("Open Project Agent", systemImage:"sparkles", action:projectAgent)
-                } label: { Label(edit ? "Edit" : "Ask", systemImage:"chevron.down").font(.caption) }
-                .accessibilityLabel("AI mode")
-                Menu {
-                    Toggle("Attach active file", isOn:$includeFile).disabled(edit || source == nil)
-                    Button("Choose project files…", systemImage:"folder") { showAttachments=true }
-                    Toggle("Include recent conversation", isOn:$includeHistory)
-                } label: { Image(systemName:"paperclip").frame(minWidth:44,minHeight:44) }
-                .accessibilityLabel("AI context")
+            composerControls
+        }.padding(12).disabled(busy)
+    }
+
+    private var composerControls:some View {
+        ViewThatFits(in:.horizontal) {
+            HStack(spacing:4) {
+                modeControl
+                contextControl
+                permissionControl
                 Spacer(minLength:0)
-                Button {
-                    if autoEdit { consent=true;send() }
-                    else { reviewedInputs=requestInputs;showSendReview=true }
-                } label: { Image(systemName:"arrow.up.circle.fill").font(.title2).frame(minWidth:44,minHeight:44) }
-                    .accessibilityLabel(autoEdit ? "Send request" : "Review and send").disabled(!canSend)
+                sendControl
             }
-            HStack {
-                Menu {
-                    Button("Review edits",systemImage:"hand.raised") { autoEdit=false }
-                    Button("Auto edit this session",systemImage:"checkmark.shield") {
-                        if !autoEdit { confirmAutoEdit=true }
-                    }
-                } label: {
-                    Label(autoEdit ? "Auto edit" : "Review edits",systemImage:autoEdit ? "checkmark.shield" : "hand.raised")
-                        .font(.caption)
-                }.accessibilityLabel("AI permissions")
-                Spacer(minLength:0)
-                if AgentProtocol.validKey(key) {
-                    AgentModelPicker(provider:$provider,endpoint:$endpoint,key:$key,model:$model,
-                                     title:model.isEmpty ? "Choose model" : model)
-                        .font(.caption2).lineLimit(1).accessibilityLabel("Choose AI model")
-                } else {
-                    Button("Connect model") { settings=true }.font(.caption2)
+            VStack(alignment:.leading,spacing:2) {
+                HStack(spacing:4) {
+                    modeControl
+                    contextControl
+                    Spacer(minLength:0)
+                    sendControl
                 }
+                permissionControl
             }
-        }.padding(10).disabled(busy)
+        }
+    }
+
+    private var modeControl:some View {
+        Menu {
+            Button("Ask",systemImage:"bubble.left"){edit=false;includeFile=false;consent=false}
+            Button("Edit",systemImage:"pencil"){edit=true;includeFile=true;consent=false}.disabled(source==nil)
+            Button("Open Project Agent",systemImage:"sparkles",action:projectAgent)
+        } label: {
+            Label(edit ? "Edit":"Ask",systemImage:"chevron.down")
+                .font(.caption).fixedSize().frame(minWidth:44,minHeight:44)
+        }.accessibilityLabel("AI mode")
+    }
+
+    private var contextControl:some View {
+        Menu {
+            Toggle("Attach active file",isOn:$includeFile).disabled(edit || source==nil)
+            Button("Choose project files…",systemImage:"folder"){showAttachments=true}
+            Toggle("Include recent conversation",isOn:$includeHistory)
+        } label: {
+            Image(systemName:"paperclip").frame(width:44,height:44)
+        }.accessibilityLabel("AI context")
+    }
+
+    private var permissionControl:some View {
+        Menu {
+            Button("Review edits",systemImage:"hand.raised"){autoEdit=false}
+            Button("Auto edit this session",systemImage:"checkmark.shield"){if !autoEdit{confirmAutoEdit=true}}
+        } label: {
+            Label(autoEdit ? "Auto":"Review",systemImage:autoEdit ? "checkmark.shield":"hand.raised")
+                .font(.caption).fixedSize().frame(minWidth:44,minHeight:44)
+        }.accessibilityLabel("AI permissions").accessibilityValue(autoEdit ? "Auto edit":"Review edits")
+    }
+
+    private var sendControl:some View {
+        Button {
+            if autoEdit {consent=true;send()}
+            else {reviewedInputs=requestInputs;showSendReview=true}
+        } label: {
+            Image(systemName:"arrow.up.circle.fill").font(.title2).frame(width:44,height:44)
+        }.accessibilityLabel(autoEdit ? "Send request":"Review and send").disabled(!canSend)
     }
 
     private func undoEdit(_ checkpoint:(before:AgentContext.Snapshot,after:String)) {
