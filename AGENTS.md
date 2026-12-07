@@ -41,3 +41,7 @@ Audit against README.md, the applicable runtime/agent/release/testing guides and
 ## UX qualification at major milestones
 
 Use the repository-scoped PocketDev UX evaluator at `.agents/skills/pocketdev-ux-evaluator/SKILL.md`. Track representative journeys and severity-ranked findings in UX_EVALUATION.md. Keep source walkthrough, simulator results, physical-device results and consented human feedback distinct. Verify before/after behavior on matched configurations where available. Run UI checks as a coherent milestone batch under the existing reduced-CI policy, then continue the product completion roadmap.
+
+## Native workspace UX overhaul (owner, 2026-12-07)
+
+Keep the editor central, dock interactive output beneath it, and keep the assistant independent at regular widths. Narrow layouts use native navigation and on-demand tools. Route shared actions through stable command identities. Persist layout and reading positions per project. Preserve existing local runtimes, Git and editor capabilities, and keep review and authorization visible throughout AI and remote workflows. Use UX_EVALUATION.md and RELEASE_CHECKLIST.md for paired checks, accessibility and consolidated device acceptance. Build one IPA per coherent milestone.

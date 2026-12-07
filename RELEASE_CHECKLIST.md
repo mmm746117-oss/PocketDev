@@ -17,3 +17,13 @@ Universal iPhone/iPad target, iOS 17+, full unsigned device IPA. CI verifies cod
 - Audit privacy manifests/required-reason API use and actual network/data flows, provide privacy/support information, app icon/screenshots and signed distribution build.
 - Review applicable platform distribution rules and runtime restrictions at submission time; no claim that the full native runtime flavor is acceptable for App Store distribution.
 - Physical iPhone/iPad verification, accessibility, security review, signing and distribution channel approval are separate gates.
+
+### One consolidated workspace overhaul session
+
+Use disposable projects. Compare Build #53 with the next candidate on iPad Air 5 (M1), then repeat key journeys on iPhone. Exercise LiveContainer separately from a signed native installation.
+
+1. Launch offline, create a Python file, edit, save, run and enter interactive input. Open AI beside Terminal on iPad. Resize Terminal, AI and Explorer by drag and by VoiceOver adjustment. Check short windows, portrait, landscape, and software keyboard entry.
+2. Select Focus, Developer, AI and Split. Verify the editor remains reachable and that resizing or leaving a preset preserves unsaved work. Switch projects, background and relaunch. Verify widths, active tab, caret and scroll with both editors. Reopen a project after a file has been changed externally.
+3. Use Quick Open with abbreviated filenames and confirm recent files. Search the command palette for an abbreviated GitHub command and a term with no matches. Verify Return, arrows, Escape and touch selection. Check large text and keyboard/trackpad focus.
+4. Open Ask, Edit and Agent in regular and compact views. Check modal dismissal, return focus, attachment review, cancellation, stale edit handling and diff approval. Verify explicit consent before transmitting anything.
+5. Run the unified diagnostics and export the redacted report. Recheck Build #52 workspace replacement failure, native Git/Python/shell, online GitHub build review and retrieval only in a disposable authorized repository. Record app revision, install method, OS and device.

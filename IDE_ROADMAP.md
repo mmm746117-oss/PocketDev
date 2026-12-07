@@ -66,3 +66,7 @@ Continue accumulating compatible batches on main; do not advance build/ipa on ev
 ## UX and product acceptance
 
 At each major milestone apply the repository PocketDev UX evaluator, update UX_EVALUATION.md, and qualify representative workflows using current app builds and disposable fixtures where available. Record discoverability, completion, actions, duration, navigation errors, recovery, accessibility, clearly scoped backend behavior and user privacy. At release cover all major journeys and iPhone/iPad touch and keyboard layouts, plus Windows once the client exists. Use portable checks between milestones, opt-in simulator UI batches and physical iPad Air M1 measurement. The native build, device, human and performance qualification gates remain independent. Carry unresolved findings into the completion matrix and continue the existing feature sequence.
+
+### Workspace overhaul integration
+
+Use the native workspace and command registry as the entry points for subsequent IDE work. Release the first overhaul batch with the Pro 6 job-log previews and Codespaces browser handoff. After native and device qualification, continue docked Problems/Tests/Build Logs, safe explorer operations, split restoration, completion/keyboard UX, and unified AI history. Keep roadmap evidence feature-specific in COMPLETION_MATRIX.md and use the consolidated device checklist.

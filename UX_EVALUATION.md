@@ -49,3 +49,17 @@ Run Maestro and the separate Xcode UX scheme on a disposable simulator only. The
 Observed user evidence: the attached Build #52 iPadOS 26.6 diagnostics report contains 34 passes and one workspace replacement preparation failure. It supplies no observed touch/keyboard interaction counts, recovery time, or satisfaction rating. Severity S1 pending confirmation of affected scope. Canonicalized enumerated paths, added an alias regression, and improved diagnostic counts. Confirm on the next device run.
 
 Source walkthrough on Linux: Project Agent now gives reviewed local file snapshots a distinct recovery path. Project Tasks presents an explicit batch summary, stop-between control and a failures-only filter. The execution chooser shows runtime availability and remote cost/source boundaries before navigation. GitHub repository and revision remain visible in build/run details. Confirm iPad/iPhone sheet dismissal, return focus, discovery, authorization, failure recovery and archive export at the next consolidated acceptance session. Portable fixtures and read-only public GitHub metadata checks do not qualify these interactions.
+
+## Workspace overhaul, first native batch — 2026-12-07
+
+Evidence is a source walkthrough and portable tests using synthetic projects. Persona findings below are simulated. Physical-device touches, elapsed time, keyboard reachability and accessibility scores remain unmeasured.
+
+| Journey | Before | Candidate | Required observation |
+|---|---|---|---|
+| Student runs a script while reading AI output | Terminal reduced vertical space in the entire split view. Height was a Small/Large setting. | Terminal docks under the editor and the regular-width assistant stays alongside it. Dividers have drag and accessibility adjustment. | Run Python with interactive input and scroll back while AI is visible. Record faults at short window heights. |
+| Keyboard user discovers a command | Exact substring matching with no category or history. | Fuzzy matching, sections, recent and frequent commands, and keyboard selection. | Try abbreviated Actions and Git commands, navigate with arrows, use Return and Escape. |
+| iPad developer reopens a project | Selected file and tabs could restore. | Per-project layout and primary editor caret/scroll are recorded with bounds. | Reopen each of two projects and compare restoration in Runestone and Basic Editor, including external changes. |
+| Beginner or voice-control user finds AI and local actions | Multi-file Agent was separate and often reached via menus. | Activity shortcuts and an Agent entry beside Ask/Edit. Existing review and consent still gate the work. | Confirm iPhone sheet handoff and return focus; count actions and record VoiceOver announcements. |
+| User opens a file in a large project | Quick Open filtered by literal substring. | Recent tabs plus a cancellable fuzzy search across cached paths. | Compare open time and navigation errors on a matched repository. |
+
+Portable baseline 74 passing tests. Candidate core tests cover panel budgets, prior-session decoding, per-project isolation, stale Unicode cursor offsets, file/command ranking and history bounds. No runtime speed or usability improvement is inferred from the model tests. Simulator and physical device qualifications are separate gates.

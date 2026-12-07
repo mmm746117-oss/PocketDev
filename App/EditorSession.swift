@@ -4,6 +4,8 @@ enum EditorSession {
     struct State: Codable, Equatable, Sendable {
         let tabs:[String]
         let active:String?
+        var layout: WorkspaceLayout? = nil
+        var positions: [String: WorkspaceReadingPosition]? = nil
     }
     private struct Record: Codable { let project:String; let state:State }
     private static func decode(_ data:String)->[Record] {
@@ -15,14 +17,28 @@ enum EditorSession {
         var seen=Set<String>()
         let tabs=Array((saved?.tabs ?? []).filter{available.contains($0) && seen.insert($0).inserted}.prefix(32))
         let active=saved?.active.flatMap{tabs.contains($0) ? $0:nil}
-        return .init(tabs:tabs,active:active)
+        let positions = cleanPositions(saved?.positions ?? [:], tabs: tabs)
+        return .init(tabs: tabs, active: active, layout: saved?.layout?.sanitized,
+                     positions: positions.isEmpty ? nil : positions)
     }
-    static func store(_ data:String,project:String,tabs:[String],active:String?)->String {
+    private static func cleanPositions(_ positions: [String: WorkspaceReadingPosition], tabs: [String]) -> [String: WorkspaceReadingPosition] {
+        var result: [String: WorkspaceReadingPosition] = [:]
+        for path in tabs {
+            if let position = positions[path]?.sanitized { result[path] = position }
+        }
+        return result
+    }
+
+    static func store(_ data:String,project:String,tabs:[String],active:String?,
+                      layout: WorkspaceLayout? = nil, positions: [String: WorkspaceReadingPosition] = [:])->String {
         guard project.utf8.count<=80 else{return data}
         var seen=Set<String>()
         let paths=Array(tabs.filter{!$0.isEmpty && $0.utf8.count<=2048 && seen.insert($0).inserted}.prefix(32))
         var records=decode(data).filter{$0.project != project}
-        records.append(.init(project:project,state:.init(tabs:paths,active:active.flatMap{paths.contains($0) ? $0:nil})))
+        let positions = cleanPositions(positions, tabs: paths)
+        let state = State(tabs: paths, active: active.flatMap { paths.contains($0) ? $0 : nil },
+                          layout: layout?.sanitized, positions: positions.isEmpty ? nil : positions)
+        records.append(.init(project: project, state: state))
         records=Array(records.suffix(16))
         while !records.isEmpty {
             if let value=try? JSONEncoder().encode(records),value.count<=262144{return String(decoding:value,as:UTF8.self)}

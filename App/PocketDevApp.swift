@@ -62,6 +62,8 @@ struct WorkspaceView: View {
     @State private var importingFile=false
     @State private var resolvedRoot:URL?
     @State private var files: [URL] = []
+    @State private var pathsByName: [String: URL] = [:]
+    @State private var orderedPaths: [String] = []
     @State private var explorerEntries:[WorkspaceFiles.Entry]=[]
     @State private var explorerLimited=false
     @State private var tabs:[URL]=[]
@@ -69,7 +71,12 @@ struct WorkspaceView: View {
     @State private var showChat=false
     @State private var chatSession=AgentChatArchive.Session()
     @State private var showCompactChat=false
-    @AppStorage("workspaceChatWidth") private var chatWidth:Double=320
+    @State private var pendingChatDestination: ChatDestination?
+    @AppStorage("workspaceChatWidth") private var legacyChatWidth: Double = 320
+    @State private var layout = WorkspaceLayout()
+    @State private var columnVisibility = NavigationSplitViewVisibility.all
+    @State private var explorerDragStart: Double?
+    @State private var viewports = WorkspaceViewportCache()
     @State private var detailWidth:CGFloat=0
     @State private var dragStartWidth:Double?
     @State private var createFolderMode=false
@@ -121,7 +128,6 @@ struct WorkspaceView: View {
     @State private var showGit = false
     #endif
     @AppStorage("advancedEditor") private var advancedEditor = false
-    @State private var commandHeight: CGFloat = 300
     @State private var showCreate = false
     @State private var loaded: URL?
     @State private var original = ""
@@ -142,9 +148,11 @@ struct WorkspaceView: View {
         }
     }
     private var workspace:some View {
-        NavigationSplitView(preferredCompactColumn: $compactColumn) {
-            WorkspaceExplorerView(entries:explorerEntries,selectedPath:selected.map{relativeName($0)},limited:explorerLimited,select:openPath,create:prepareCreate,relocate:prepareRelocation,remove:{item in deleteEntry=item;showDelete=true})
+        NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
+            explorerColumn
+            .navigationSplitViewColumnWidth(min: 180, ideal: CGFloat(layout.explorerWidth), max: 380)
             .navigationTitle(projectName)
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 Button { prepareCreate("",false) } label: { Image(systemName: "plus").accessibilityLabel("New file") }
                 Button { showPalette=true } label: { Image(systemName:"command").accessibilityLabel("Command Palette") }.accessibilityIdentifier("workspace.command-palette").keyboardShortcut("p",modifiers:[.command,.shift])
@@ -159,14 +167,14 @@ struct WorkspaceView: View {
                 Button { if save() { showSearch = true } } label: { Image(systemName: "magnifyingglass").accessibilityLabel("Search workspace") }
                 if horizontalSizeClass == .compact {
                     Menu {
-                        Button("Commands",systemImage:"terminal") { showCommands.toggle() }
+                        Button("Terminal",systemImage:"terminal") { toggleTerminal() }
                         Button("Diagnostics",systemImage:"stethoscope") { if save() { showDiagnostics = true } }
                         #if NATIVE_GIT
                         Button("Source Control",systemImage:"arrow.triangle.branch") { if save() { showGit = true } }
                         #endif
                     } label: { Image(systemName:"ellipsis.circle").accessibilityLabel("Workspace actions") }
                 } else {
-                    Button("Commands") { showCommands.toggle() }
+                    Button("Terminal") { toggleTerminal() }
                     Button { if save() { showDiagnostics = true } } label: { Label("Diagnostics", systemImage: "stethoscope") }
                     #if NATIVE_GIT
                     Button { if save() { showGit = true } } label: { Label("Source Control", systemImage: "arrow.triangle.branch") }
@@ -182,22 +190,10 @@ struct WorkspaceView: View {
                 }.padding()
             }
         } detail: {
-            GeometryReader { geometry in
-                HStack(spacing:0) {
-                    editorPane.frame(maxWidth:.infinity,maxHeight:.infinity)
-                    if showChat && horizontalSizeClass != .compact && geometry.size.width>=490 {
-                        Rectangle().fill(Color.secondary.opacity(0.18)).frame(width:6).contentShape(Rectangle())
-                            .gesture(DragGesture(minimumDistance:0).onChanged{v in
-                                if dragStartWidth==nil{dragStartWidth=chatWidth}
-                                chatWidth=max(240,min(460,(dragStartWidth ?? chatWidth)-Double(v.translation.width)))
-                            }.onEnded{_ in dragStartWidth=nil})
-                        chatPane.frame(width:min(CGFloat(chatWidth),max(240,geometry.size.width-250)))
-                    }
-                }.onChange(of:geometry.size.width,initial:true){_,width in detailWidth=width}
-            }
+            workspaceDetail
         }
-        .sheet(isPresented:$showCompactChat) { NavigationStack { chatPane.navigationTitle("AI Chat").toolbar{Button("Done"){showCompactChat=false}} } }
-        .sheet(isPresented:$showQuickOpen) { QuickOpenView(paths:files.map{relativeName($0)},open:openPath) }
+        .sheet(isPresented: $showCompactChat, onDismiss: openPendingChatDestination) { NavigationStack { chatPane.navigationTitle("AI Chat").toolbar{Button("Done"){showCompactChat=false}} } }
+        .sheet(isPresented:$showQuickOpen) { QuickOpenView(paths:orderedPaths,recent:Array(tabs.reversed()).map{relativeName($0)},open:openPath) }
         .preferredColorScheme(editorAppearance=="light" ? .light:editorAppearance=="dark" ? .dark:nil)
         .sheet(isPresented:$showEditorSettings){EditorPreferencesView()}
         .sheet(isPresented:$showSnippets,onDismiss:{
@@ -259,22 +255,9 @@ struct WorkspaceView: View {
             do{try importFile(result.get())}catch{self.error=error.localizedDescription}
         }
         .overlay(alignment:.top){if importingFile{ProgressView("Importing file…").padding(10).background(.regularMaterial,in:RoundedRectangle(cornerRadius:8))}}
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if showCommands {
-                VStack(spacing: 0) {
-                    Rectangle().fill(Color.secondary.opacity(0.2)).frame(height:8).contentShape(Rectangle())
-                        .gesture(DragGesture(minimumDistance:0,coordinateSpace:.global).onChanged{v in
-                            if commandDragStart==nil {commandDragStart=commandHeight}
-                            commandHeight=max(160,min(500,(commandDragStart ?? commandHeight)-v.translation.height))
-                        }.onEnded{_ in commandDragStart=nil})
-                        .accessibilityLabel("Resize terminal")
-                    HStack { Text("Terminal").font(.caption); Spacer(); Button("Small") { commandHeight = 200 }; Button("Large") { commandHeight = 380 }; Button("Close") { showCommands = false } }.padding(8)
-                    CommandPanel(root: root, selectedScript: loaded == selected ? selected : nil, requestedRun: $requestedRun, beforeRun: { save() }, afterRun: { refresh() })
-                }.frame(height: horizontalSizeClass == .compact ? min(commandHeight, 220) : commandHeight).background(.regularMaterial)
-            }
-        }
         .onChange(of: showCommands) { _, visible in
             if !visible { requestedRun = nil }
+            persistSession()
         }
         .alert(createFolderMode ? "New folder":"New file", isPresented: $showCreate) {
             TextField(createFolderMode ? "src" : "main.js", text: $name)
@@ -320,7 +303,11 @@ struct WorkspaceView: View {
             } }
         }
         .sheet(isPresented:$showRemote) {
-            if let loaded { RemoteRunView(path:relativeName(loaded),source:source,root:root,availablePaths:files.map{relativeName($0)}) }
+            if let loaded {
+                RemoteRunView(path:relativeName(loaded),source:source,root:root,availablePaths:orderedPaths)
+            } else {
+                ContentUnavailableView("No file to run", systemImage: "doc", description: Text("Close this sheet and open a supported source file."))
+            }
         }
         .sheet(item:$completionRequest){request in
             AgentCompletionView(context:request.context,apply:{value in
@@ -333,10 +320,10 @@ struct WorkspaceView: View {
             })
         }
         .sheet(isPresented:$showAgentTasks){
-            AgentTaskView(root:root,paths:files.map{relativeName($0)},beforeRun:{save()},afterRun:{refresh();indexRevision=UUID()},applyRepairPlan:applyProjectAgent)
+            AgentTaskView(root:root,paths:orderedPaths,beforeRun:{save()},afterRun:{refresh();indexRevision=UUID()},applyRepairPlan:applyProjectAgent)
         }
         .sheet(isPresented:$showProjectAgent){
-            ProjectAgentView(root: root, paths: files.map { relativeName($0) }, apply: applyProjectAgent, applyFileOperation: applyAgentFileOperation)
+            ProjectAgentView(root: root, paths: orderedPaths, apply: applyProjectAgent, applyFileOperation: applyAgentFileOperation)
         }
         .sheet(isPresented:$showAgent) {
             if let loaded {
@@ -415,16 +402,25 @@ struct WorkspaceView: View {
                     try await scan.value
                 } onCancel: { scan.cancel() }
                 try Task.checkCancellation()
+                let basePath = base.path + "/"
+                let pathPairs = listing.files.map { file -> (String, URL) in
+                    let path = file.path
+                    return (path.hasPrefix(basePath) ? String(path.dropFirst(basePath.count)) : relativeName(file), file)
+                }
+                pathsByName = Dictionary(pathPairs, uniquingKeysWith: { first, _ in first })
+                orderedPaths = pathPairs.map(\.0)
                 files = listing.files
                 explorerEntries=listing.entries;explorerLimited=listing.limited
                 workspaceReady = true
                 if !sessionRestored {
-                    sessionRestored=true
-                    if selected==nil && tabs.isEmpty && !listing.limited {
-                        let paths=Dictionary(listing.files.map{(relativeName($0),$0)},uniquingKeysWith:{first,_ in first})
-                        let state=EditorSession.restore(sessionJSON,project:projectName,available:Set(paths.keys))
-                        tabs=state.tabs.compactMap{paths[$0]}
-                        selected=state.active.flatMap{paths[$0]}
+                    let paths = pathsByName
+                    let state = EditorSession.restore(sessionJSON, project: projectName, available: Set(paths.keys))
+                    restoreLayout(state.layout)
+                    viewports.positions = state.positions ?? [:]
+                    sessionRestored = true
+                    if selected == nil && tabs.isEmpty && !listing.limited {
+                        tabs = state.tabs.compactMap { paths[$0] }
+                        selected = state.active.flatMap { paths[$0] }
                     }
                 }
                 indexRevision = UUID()
@@ -465,11 +461,25 @@ struct WorkspaceView: View {
                     source = try String(contentsOf: new, encoding: .utf8)
                     original = source
                     loaded = new
-                    if let match = pendingSearchJump, match.file == new { editorJump = EditorJump(line: match.line) }
+                    if let match = pendingSearchJump, match.file == new {
+                        editorJump = EditorJump(line: match.line)
+                    } else if let position = viewports.positions[relativeName(new)] {
+                        cursorOffset = position.cursorRange(in: source).location
+                        editorJump = EditorJump(line: 1, readingPosition: position)
+                    }
                     pendingSearchJump = nil
                 }
                 catch { source = ""; selectedReadError(error) }
             } else { source = ""; clearSplit(); compactColumn = .sidebar }
+        }
+        .onChange(of: layout.mode) { _, _ in persistSession() }
+        .onChange(of: showChat) { _, _ in persistSession() }
+
+        .onChange(of: columnVisibility) { _, visibility in
+            if horizontalSizeClass != .compact && layout.mode != .focus {
+                layout.explorerVisible = visibility != .detailOnly
+                persistSession()
+            }
         }
         .onChange(of:tabs){_,_ in persistSession()}
         .onChange(of:selected){_,_ in persistSession()}
@@ -480,6 +490,190 @@ struct WorkspaceView: View {
             Button("OK") { error = nil }
         } message: { Text(error ?? "") }
     }
+    private var explorerColumn: some View {
+        HStack(spacing: 0) {
+            if horizontalSizeClass != .compact { WorkspaceActivityBar(actions: activityActions) }
+            WorkspaceExplorerView(entries: explorerEntries, selectedPath: selected.map { relativeName($0) },
+                                  limited: explorerLimited, select: openPath, create: prepareCreate,
+                                  relocate: prepareRelocation, remove: { item in deleteEntry = item; showDelete = true })
+            if horizontalSizeClass != .compact {
+                WorkspaceDivider(axis: .horizontal, title: "Resize Explorer", onDrag: resizeExplorer, onEnd: {
+                    explorerDragStart = nil
+                    persistSession()
+                }, onAdjust: { value in
+                    layout.explorerWidth += Double(value)
+                    layout = layout.sanitized
+                    persistSession()
+                })
+            }
+        }
+    }
+
+    private var workspaceDetail: some View {
+        GeometryReader { geometry in
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    editorPane.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if showCommands { terminalDock(availableHeight: geometry.size.height) }
+                }
+                if showChat, let width = assistantWidth(for: geometry.size.width) {
+                    assistantPane(width: width)
+                }
+            }
+            .onChange(of: geometry.size.width, initial: true) { _, width in detailWidth = width }
+        }
+    }
+
+    private func assistantWidth(for width: CGFloat) -> Double? {
+        WorkspaceLayout.assistantWidth(preferred: layout.assistantWidth, detailWidth: Double(width),
+                                       compact: horizontalSizeClass == .compact)
+    }
+
+    private func assistantPane(width: Double) -> some View {
+        let visible = layout.mode != .focus
+        return HStack(spacing: 0) {
+            WorkspaceDivider(axis: .horizontal, title: "Resize AI assistant", onDrag: { translation in
+                if dragStartWidth == nil { dragStartWidth = layout.assistantWidth }
+                layout.assistantWidth = (dragStartWidth ?? layout.assistantWidth) - Double(translation)
+                layout = layout.sanitized
+            }, onEnd: {
+                dragStartWidth = nil
+                persistSession()
+            }, onAdjust: { value in
+                layout.assistantWidth += Double(value)
+                layout = layout.sanitized
+                persistSession()
+            })
+            chatPane.frame(width: CGFloat(width))
+        }
+        .frame(width: visible ? nil : 0)
+        .clipped()
+        .allowsHitTesting(visible)
+        .accessibilityHidden(!visible)
+    }
+
+    private func terminalDock(availableHeight: CGFloat) -> some View {
+        let height = WorkspaceLayout.terminalHeight(preferred: layout.terminalHeight,
+                                                    editorColumnHeight: Double(availableHeight),
+                                                    compact: horizontalSizeClass == .compact)
+        let visible = terminalVisible && height >= 100
+        return VStack(spacing: 0) {
+            WorkspaceDivider(axis: .vertical, title: "Resize terminal", onDrag: { translation in
+                if commandDragStart == nil { commandDragStart = CGFloat(layout.terminalHeight) }
+                layout.terminalHeight = Double((commandDragStart ?? CGFloat(layout.terminalHeight)) - translation)
+                layout = layout.sanitized
+            }, onEnd: {
+                commandDragStart = nil
+                persistSession()
+            }, onAdjust: { value in
+                layout.terminalHeight += Double(value)
+                layout = layout.sanitized
+                persistSession()
+            })
+            terminalToolbar
+            CommandPanel(root: root, selectedScript: loaded == selected ? selected : nil, requestedRun: $requestedRun,
+                         beforeRun: { save() }, afterRun: { refresh() })
+        }
+        .frame(height: CGFloat(max(height, 100)))
+        .background(.bar)
+        .frame(height: visible ? nil : 0)
+        .clipped()
+        .allowsHitTesting(visible)
+        .accessibilityHidden(!visible)
+    }
+
+    private var terminalToolbar: some View {
+        HStack {
+            Text("Terminal").font(.caption.weight(.semibold))
+            Spacer()
+            Menu {
+                Button("Project Tasks", systemImage: "checklist") { if save() { showProjectTasks = true } }
+                Button("Problems and diagnostics", systemImage: "stethoscope") { if save() { showDiagnostics = true } }
+                Button("Build logs", systemImage: "hammer") { showGitHubActions = true }
+            } label: {
+                Label("Development tools", systemImage: "rectangle.bottomthird.inset.filled").labelStyle(.iconOnly)
+            }
+            Button { showCommands = false } label: {
+                Label("Close terminal", systemImage: "xmark").labelStyle(.iconOnly)
+            }
+        }.padding(.horizontal, 10).padding(.vertical, 4)
+    }
+
+    private var layoutMenu: some View {
+        Menu {
+            ForEach(WorkspaceLayout.Mode.allCases, id: \.self) { mode in
+                Button { selectLayout(mode) } label: {
+                    if layout.mode == mode { Label(mode.rawValue, systemImage: "checkmark") }
+                    else { Text(mode.rawValue) }
+                }
+            }
+            if horizontalSizeClass != .compact {
+                Divider()
+                Button(columnVisibility == .detailOnly ? "Show Explorer" : "Hide Explorer") { toggleExplorer() }
+            }
+        } label: {
+            Label("Workspace layout", systemImage: "rectangle.3.group").labelStyle(.iconOnly)
+        }
+        .accessibilityIdentifier("workspace.layout")
+    }
+
+    private func resizeExplorer(_ translation: CGFloat) {
+        if explorerDragStart == nil { explorerDragStart = layout.explorerWidth }
+        layout.explorerWidth = (explorerDragStart ?? layout.explorerWidth) + Double(translation)
+        layout = layout.sanitized
+    }
+
+    private var terminalVisible: Bool { showCommands && layout.mode != .focus }
+
+    private func toggleTerminal() {
+        if terminalVisible { showCommands = false }
+        else { revealTerminal() }
+    }
+
+    private func revealTerminal() {
+        if layout.mode == .focus { selectLayout(.custom) }
+        showCommands = true
+    }
+
+    private func toggleExplorer() {
+        if horizontalSizeClass == .compact { compactColumn = .sidebar; return }
+        if layout.mode == .focus { selectLayout(.custom) }
+        else { columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly }
+    }
+
+    private func openAssistant() {
+        if layout.mode == .focus { selectLayout(.custom) }
+        if assistantWidth(for: detailWidth) == nil { showCompactChat = true }
+        else { showChat = true }
+    }
+
+    private func selectLayout(_ mode: WorkspaceLayout.Mode) {
+        layout.mode = mode
+        columnVisibility = mode == .focus ? .detailOnly : (layout.explorerVisible ? .all : .detailOnly)
+        switch mode {
+        case .developer:
+            layout.explorerVisible = true
+            columnVisibility = .all
+            revealTerminal()
+        case .assistant:
+            if assistantWidth(for: detailWidth) != nil { showChat = true }
+            else { showCompactChat = true }
+        case .split:
+            if splitFile == nil { showSplitPicker = true }
+        case .focus, .custom:
+            break
+        }
+        persistSession()
+    }
+
+    private func restoreLayout(_ savedLayout: WorkspaceLayout?) {
+        if let savedLayout { layout = savedLayout.sanitized }
+        else { layout.assistantWidth = legacyChatWidth; layout = layout.sanitized }
+        showCommands = layout.terminalVisible
+        showChat = layout.assistantVisible
+        columnVisibility = layout.mode == .focus || !layout.explorerVisible ? .detailOnly : .all
+    }
+
     private var editorPane:some View {
         VStack(spacing:0) {
             if !tabs.isEmpty {
@@ -491,11 +685,12 @@ struct WorkspaceView: View {
                     HStack {
                         Text(selected.lastPathComponent + (source != original ? " •" : "")).font(.headline).lineLimit(1).truncationMode(.middle)
                         Spacer()
+                        layoutMenu
                         if let file = runnableFile { runFileButton(file) }
                         Button(action:toggleChat) {Image(systemName:"bubble.left.and.bubble.right").accessibilityLabel("AI Chat")}.keyboardShortcut("i",modifiers:[.command,.shift])
                         Button{openFind()}label:{Image(systemName:"magnifyingglass").accessibilityLabel("Find and replace")}.keyboardShortcut("f",modifiers:.command).disabled(loaded != selected || selected.pathExtension.lowercased()=="wasm")
                         Menu("Editor") {
-                            Button(showCommands ? "Hide commands" : "Show commands") { showCommands.toggle() }
+                            Button(terminalVisible ? "Hide terminal" : "Show terminal") { toggleTerminal() }
                             Toggle("Runestone", isOn: $advancedEditor)
                             Toggle("Continue indentation", isOn: $smartIndent)
                             Toggle("Pair brackets", isOn: $pairBrackets)
@@ -517,7 +712,7 @@ struct WorkspaceView: View {
                             Button("Inspect symbol") { showInspection = true }.disabled(loaded != selected || preview)
                             Button("Live language intelligence…") { showLiveIntelligence = true }.disabled(loaded != selected || preview || CodeIntelligence.Language.detect(selected) == .plain)
                             Button("Remote execution…") { showRemote = true }.disabled(loaded != selected || preview || RemoteRunProtocol.Language.detect(relativeName(selected)) == nil)
-                            Button("Open AI Chat…") { if horizontalSizeClass == .compact || detailWidth<490 {showCompactChat=true}else{showChat=true} }
+                            Button("Open AI Chat…") { openAssistant() }
                             Button("Project Agent — create and edit files"){if save(){showProjectAgent=true}}
                             Button("AI verification tasks"){if save(){showAgentTasks=true}}
                             Button("Advanced Coding Agent…") { if saveSplit(){clearSplit();showAgent = true} }.disabled(loaded != selected || preview || selected.pathExtension.lowercased() == "wasm")
@@ -554,6 +749,8 @@ struct WorkspaceView: View {
             } else {
                 VStack(spacing:16) {
                     ContentUnavailableView("Select a file",systemImage:"doc.text",description:Text("Use the Explorer or Quick Open (⌘P)."))
+                    layoutMenu
+                    Button("New file", systemImage: "doc.badge.plus") { prepareCreate("", false) }
                     Button("Quick Open",systemImage:"magnifyingglass"){showQuickOpen=true}
                     Button("AI Chat",systemImage:"bubble.left.and.bubble.right",action:toggleChat)
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
@@ -600,7 +797,7 @@ struct WorkspaceView: View {
     private func requestFileRun(_ file: URL) {
         guard file == runnableFile else { return }
         requestedRun = LocalFileRun(file: file)
-        showCommands = true
+        revealTerminal()
     }
 
     @ViewBuilder private func primaryEditor(_ selected:URL)->some View {
@@ -613,18 +810,18 @@ struct WorkspaceView: View {
                             Image(systemName:"cpu").font(.largeTitle)
                             Text("WebAssembly binary").font(.headline)
                             Text("Open Commands → Run Wasm to inspect and invoke a numeric function.").font(.caption)
-                            Button("Open Commands") { showCommands = true }
+                            Button("Open Terminal") { revealTerminal() }
                         }.frame(maxWidth:.infinity,maxHeight:.infinity)
                     } else if preview { WebPreview(file: selected, root: root) }
                     else if loaded == selected {
-                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide,fontSize:editorFontSize,syntaxPalette:editorSyntaxPalette,keywordHex:editorKeywordHex,stringHex:editorStringHex,commentHex:editorCommentHex,indentWidth:editorIndentWidth,pairBrackets:pairBrackets).id(selected) }
-                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction,fontSize:editorFontSize).id(selected) }
+                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0; captureViewport(selected, cursor: $0) }, onScroll: { captureViewport(selected, cursor: cursorOffset, scroll: $0) }, action:primaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide,fontSize:editorFontSize,syntaxPalette:editorSyntaxPalette,keywordHex:editorKeywordHex,stringHex:editorStringHex,commentHex:editorCommentHex,indentWidth:editorIndentWidth,pairBrackets:pairBrackets).id(selected) }
+                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0; captureViewport(selected, cursor: $0) }, onScroll: { captureViewport(selected, cursor: cursorOffset, scroll: $0) }, action:primaryAction,fontSize:editorFontSize).id(selected) }
                     }
                     #else
                     if preview { WebPreview(file: selected, root: root) }
                     else if loaded == selected {
-                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide,fontSize:editorFontSize,syntaxPalette:editorSyntaxPalette,keywordHex:editorKeywordHex,stringHex:editorStringHex,commentHex:editorCommentHex,indentWidth:editorIndentWidth,pairBrackets:pairBrackets).id(selected) }
-                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0 },action:primaryAction,fontSize:editorFontSize).id(selected) }
+                        if advancedEditor { CodeEditor(text: $source, language: .detect(selected), jump: editorJump, indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0; captureViewport(selected, cursor: $0) }, onScroll: { captureViewport(selected, cursor: cursorOffset, scroll: $0) }, action:primaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide,fontSize:editorFontSize,syntaxPalette:editorSyntaxPalette,keywordHex:editorKeywordHex,stringHex:editorStringHex,commentHex:editorCommentHex,indentWidth:editorIndentWidth,pairBrackets:pairBrackets).id(selected) }
+                        else { BasicCodeEditor(text: $source, jump: editorJump, smartIndent: smartIndent, pairBrackets: pairBrackets, language: .detect(selected), indexDatabase: indexDatabase, relativePath: relativeName(selected), onCursor: { cursorOffset = $0; captureViewport(selected, cursor: $0) }, onScroll: { captureViewport(selected, cursor: cursorOffset, scroll: $0) }, action:primaryAction,fontSize:editorFontSize).id(selected) }
                     }
                     #endif
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
@@ -689,7 +886,15 @@ struct WorkspaceView: View {
     }
     private func persistSession(){
         guard sessionRestored else{return}
-        sessionJSON=EditorSession.store(sessionJSON,project:projectName,tabs:tabs.map{relativeName($0)},active:selected.map{relativeName($0)})
+        let paths = tabs.map { relativeName($0) }
+        guard workspaceReady else { return }
+        let retainedPaths = Set(paths)
+        viewports.positions = viewports.positions.filter { retainedPaths.contains($0.key) }
+        var savedLayout = layout
+        savedLayout.terminalVisible = showCommands
+        savedLayout.assistantVisible = showChat
+        sessionJSON = EditorSession.store(sessionJSON, project: projectName, tabs: paths, active: selected.map { relativeName($0) },
+                                         layout: savedLayout, positions: viewports.positions)
     }
     @MainActor private func applyWorkspaceReplace(_ plan:WorkspaceReplace.Plan,_ paths:Set<String>) async throws{
         guard save(),let lease=RuntimeGate.shared.acquire() else{throw WorkspaceReplace.Failure(message:"Save both editors and stop running programs before applying.")}
@@ -736,51 +941,81 @@ struct WorkspaceView: View {
     }
     private var commands:[CommandPaletteView.Action] {
         var items:[CommandPaletteView.Action]=[
-            .init("Quick Open","doc.text.magnifyingglass","⌘P"){showQuickOpen=true},
-            .init("Save active file","square.and.arrow.down","⌘S"){_=save()},
-            .init("New file","doc.badge.plus"){prepareCreate("",false)},
-            .init("New folder","folder.badge.plus"){prepareCreate("",true)},
-            .init("Switch project","folder"){showProjects=true},
-            .init("Import file from Files","square.and.arrow.down"){showImport=true},
-            .init("Project Trash", "trash"){openTrash()},
-            .init("Execution backends", "point.3.connected.trianglepath.dotted"){showExecutionBackends=true},
-            .init("GitHub Actions", "hammer"){showGitHubActions=true},
-            .init("GitHub Codespaces", "cloud"){showCodespaces=true},
-            .init("Project Tasks", "checklist"){if save(){showProjectTasks=true}},
-            .init("Search workspace","magnifyingglass"){if save(){showSearch=true}},
-            .init("Replace in workspace","arrow.left.arrow.right"){if save(){showWorkspaceReplace=true}},
-            .init("Workspace symbols","list.bullet"){if save(){showSymbols=true}},
-            .init("Toggle terminal","terminal"){showCommands.toggle()},
-            .init("Toggle AI chat","sparkles","⇧⌘I"){toggleChat()},
-            .init("Project Agent — create and edit files","wand.and.stars"){if save(){showProjectAgent=true}},
-            .init("AI verification tasks","checklist"){if save(){showAgentTasks=true}},
-            .init("Run diagnostics","stethoscope"){if save(){showDiagnostics=true}},
-            .init("Refresh explorer","arrow.clockwise"){refresh()},
-            .init("Editor settings","gearshape"){showEditorSettings=true},
-            .init("Toggle code overview","rectangle.righthalf.inset.filled"){editorOverview.toggle()}
+            .init(.quickOpen){showQuickOpen=true},
+            .init(.save){_=save()},
+            .init(.newFile){prepareCreate("",false)},
+            .init(.newFolder){prepareCreate("",true)},
+            .init(.projects){showProjects=true},
+            .init(.importFile){showImport=true},
+            .init(.trash){openTrash()},
+            .init(.backends){showExecutionBackends=true},
+            .init(.actions){showGitHubActions=true},
+            .init(.codespaces){showCodespaces=true},
+            .init(.tasks){if save(){showProjectTasks=true}},
+            .init(.search){if save(){showSearch=true}},
+            .init(.replace){if save(){showWorkspaceReplace=true}},
+            .init(.symbols){if save(){showSymbols=true}},
+            .init(.terminal){toggleTerminal()},
+            .init(.chat){toggleChat()},
+            .init(.agent){if save(){showProjectAgent=true}},
+            .init(.verify){if save(){showAgentTasks=true}},
+            .init(.diagnostics){if save(){showDiagnostics=true}},
+            .init(.refresh){refresh()},
+            .init(.settings){showEditorSettings=true},
+            .init(.overview){editorOverview.toggle()},
+            .init(.explorer){toggleExplorer()},
+            .init(.focus){selectLayout(layout.mode == .focus ? .custom : .focus)}
         ]
         #if NATIVE_GIT
-        items.append(.init("Source Control","arrow.triangle.branch"){if save(){showGit=true}})
+        items.append(.init(.git){if save(){showGit=true}})
         #endif
         if let file = runnableFile {
-            items.append(.init("Run file locally", "play.fill", "⌘↩") { requestFileRun(file) })
+            items.append(.init(.runFile) { requestFileRun(file) })
         }
         if loaded != nil {
-            items.append(.init("Insert snippet","text.badge.plus"){openSnippets()})
-            if loaded?.pathExtension.lowercased()=="json"{items.append(.init("Format JSON","curlybraces"){openJSONFormat()})}
-            items.append(.init("Open second editor","rectangle.split.2x1"){showSplitPicker=true})
-            items.append(.init("Find and Replace","magnifyingglass","⌘F"){openFind()})
-            items.append(.init("Go to line","number"){lineInput="";showGoTo=true})
-            items.append(.init("Code outline","list.bullet.indent"){showOutline=true})
-            items.append(.init("AI code completion","sparkles","⇧⌘Space"){openAICompletion()})
-            items.append(.init("Inspect symbol","scope"){showInspection=true})
+            items.append(.init(.snippets){openSnippets()})
+            if loaded?.pathExtension.lowercased()=="json"{items.append(.init(.format){openJSONFormat()})}
+            items.append(.init(.split){showSplitPicker=true})
+            items.append(.init(.find){openFind()})
+            items.append(.init(.line){lineInput="";showGoTo=true})
+            items.append(.init(.outline){showOutline=true})
+            items.append(.init(.completion){openAICompletion()})
+            items.append(.init(.inspect){showInspection=true})
         }
         return items
+    }
+
+    private var activityActions: [WorkspaceActivity] {
+        let entries = Dictionary(uniqueKeysWithValues: commands.map { ($0.id, $0) })
+        let destinations: [(WorkspaceCommand, String)] = [
+            (.explorer, "Explorer"), (.search, "Workspace search"), (.git, "Source Control"),
+            (.backends, "Run and debug"), (.terminal, "Terminal"), (.actions, "GitHub Actions"),
+            (.chat, "AI assistant"), (.diagnostics, "Diagnostics"), (.settings, "Editor settings")
+        ]
+        return destinations.compactMap { command, title in
+            guard let entry = entries[command] else { return nil }
+            return WorkspaceActivity(id: command.id, title: title, icon: command.details.icon, perform: entry.perform)
+        }
+    }
+
+    private func captureViewport(_ file: URL, cursor: Int, scroll: CGPoint? = nil) {
+        guard loaded == file, selected == file else { return }
+        // Scroll callbacks bypass SwiftUI state and use the file's already validated path.
+        let base = workspaceURLPathPrefix
+        guard file.path.hasPrefix(base) else { return }
+        let path = String(file.path.dropFirst(base.count))
+        var position = viewports.positions[path] ?? WorkspaceReadingPosition(cursor: cursor)
+        position.cursor = cursor
+        if let scroll {
+            position.scrollX = Double(scroll.x)
+            position.scrollY = Double(scroll.y)
+        }
+        viewports.positions[path] = position
     }
     private func openProject(_ name:String)->Bool {
         guard !importingFile,save(),let lease=RuntimeGate.shared.acquire() else{return false}
         defer{RuntimeGate.shared.release(lease)}
-        do{_=try ProjectLibrary.root(documents:documents,name:name);switchProject(name);return true}
+        do{_=try ProjectLibrary.root(documents:documents,name:name);persistSession();switchProject(name);return true}
         catch{self.error=error.localizedDescription;return false}
     }
     private func importFile(_ url:URL)throws {
@@ -804,19 +1039,44 @@ struct WorkspaceView: View {
         }
     }
     private func toggleChat() {
-        if horizontalSizeClass == .compact || detailWidth<490 {showCompactChat=true}
-        else {showChat.toggle()}
+        if layout.mode == .focus { selectLayout(.custom) }
+        if assistantWidth(for: detailWidth) == nil { showCompactChat = true }
+        else { showChat.toggle() }
     }
+    private var workspaceURLPathPrefix: String { root.path + "/" }
     private var chatPane:some View {
-        WorkspaceChatView(projectName:projectName,session:$chatSession,root:root,availablePaths:files.map{relativeName($0)},path:loaded.map{relativeName($0)},source:loaded != nil && loaded==selected && !preview && loaded?.pathExtension.lowercased() != "wasm" ? source:nil,
+        WorkspaceChatView(projectName:projectName,session:$chatSession,root:root,availablePaths:orderedPaths,path:loaded.map{relativeName($0)},source:loaded != nil && loaded==selected && !preview && loaded?.pathExtension.lowercased() != "wasm" ? source:nil,
                           apply:{path,before,replacement in
             guard let loaded,selected==loaded,loaded.pathExtension.lowercased() != "wasm",relativeName(loaded)==path,
                   (try? AgentProtocol.validateEdit(expected:before,current:source,replacement:replacement)) != nil else {return false}
             source=replacement;editorJump=EditorJump(line:1);cursorOffset=0;return true
-        },advanced:{if saveSplit(){clearSplit();showCompactChat=false;showChat=false;showAgent=true}},close:{showChat=false;showCompactChat=false})
+        },projectAgent: { openChatDestination(.project) },
+                          advanced: { openChatDestination(.advanced) },
+                          close: { showChat = false; showCompactChat = false })
     }
+    private enum ChatDestination { case project, advanced }
+
+    private func openChatDestination(_ destination: ChatDestination) {
+        guard save() else { return }
+        pendingChatDestination = destination
+        if showCompactChat { showCompactChat = false }
+        else { openPendingChatDestination() }
+    }
+
+    private func openPendingChatDestination() {
+        guard let destination = pendingChatDestination else { return }
+        pendingChatDestination = nil
+        switch destination {
+        case .project: showProjectAgent = true
+        case .advanced:
+            guard let loaded, loaded == selected, !preview, loaded.pathExtension.lowercased() != "wasm" else { return }
+            clearSplit()
+            showAgent = true
+        }
+    }
+
     private func openPath(_ path:String) {
-        guard let file=files.first(where:{relativeName($0)==path}) else{return}
+        guard let file = pathsByName[path] else { return }
         openFile(file)
     }
     private func openFile(_ file:URL) {

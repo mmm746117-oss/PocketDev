@@ -61,32 +61,3 @@ struct ProjectLibraryView:View {
         do{try ProjectLibrary.create(documents:documents,name:name);name="";reload()}catch{self.error=error.localizedDescription}
     }
 }
-
-struct CommandPaletteView:View {
-    struct Action:Identifiable {
-        let title:String
-        let icon:String
-        let shortcut:String
-        let perform:()->Void
-        var id:String{title}
-        init(_ title:String,_ icon:String,_ shortcut:String="",perform:@escaping ()->Void){
-            self.title=title;self.icon=icon;self.shortcut=shortcut;self.perform=perform
-        }
-    }
-    let actions:[Action]
-    let select:(Action)->Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var query=""
-    var body:some View {
-        NavigationStack {
-            List(actions.filter{query.isEmpty || $0.title.localizedCaseInsensitiveContains(query)}){action in
-                Button {
-                    select(action)
-                }label:{
-                    HStack{Label(action.title,systemImage:action.icon);Spacer();Text(action.shortcut).font(.caption.monospaced()).foregroundStyle(.secondary)}
-                }
-            }.searchable(text:$query,prompt:"Type a command")
-            .navigationTitle("Command Palette").toolbar{Button("Done"){dismiss()}}
-        }
-    }
-}

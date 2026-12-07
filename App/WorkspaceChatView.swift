@@ -9,6 +9,7 @@ struct WorkspaceChatView:View {
     let path:String?
     let source:String?
     let apply:(String,String,String)->Bool
+    let projectAgent: () -> Void
     let advanced:()->Void
     let close:()->Void
     @AppStorage("chatProvider") private var provider=AgentProtocol.Provider.compatible
@@ -103,7 +104,7 @@ struct WorkspaceChatView:View {
                 Image(systemName: "gearshape").accessibilityLabel("AI settings")
             }.disabled(busy)
             Menu {
-                Button("Advanced multi-file agent") { advanced() }.disabled(busy)
+                Button("Advanced coding tools") { advanced() }.disabled(busy || source == nil)
                 Button("Save conversation locally") { confirmSaveArchive = true }.disabled(busy || turns.isEmpty)
                 Button("Restore saved conversation") { confirmRestoreArchive = true }.disabled(busy)
                 Button("Delete saved conversation", role: .destructive) { deleteArchive = true }.disabled(busy)
@@ -186,12 +187,34 @@ struct WorkspaceChatView:View {
             !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (!edit || source != nil)
     }
 
+    private var chatMode: some View {
+        Picker("Mode", selection: $edit) {
+            Text("Ask").tag(false)
+            Text("Edit").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .onChange(of: edit) { _, value in includeFile = value; consent = false }
+    }
+
+    private var agentButton: some View {
+        Button("Agent", action: projectAgent)
+            .buttonStyle(.bordered)
+            .accessibilityLabel("Open Project Agent")
+            .accessibilityHint("Propose and review changes across project files")
+    }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Picker("Mode", selection: $edit) {
-                Text("Ask").tag(false)
-                Text("Edit").tag(true)
-            }.pickerStyle(.segmented).onChange(of: edit) { _, value in includeFile = value; consent = false }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    chatMode
+                    agentButton
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    chatMode
+                    agentButton
+                }
+            }
             Toggle("Include active file", isOn: $includeFile).disabled(edit || source == nil).font(.caption)
             if includeFile, let path, let source {
                 Button("Review \(path) (\(source.utf8.count) bytes)") {

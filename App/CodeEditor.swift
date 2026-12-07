@@ -47,6 +47,7 @@ struct CodeEditor: UIViewRepresentable {
     var indexDatabase: URL? = nil
     var relativePath = ""
     var onCursor: (Int) -> Void = { _ in }
+    var onScroll: (CGPoint) -> Void = { _ in }
     var action: EditorAction? = nil
     var wrap=true
     var lineNumbers=true
@@ -136,7 +137,10 @@ struct CodeEditor: UIViewRepresentable {
         context.coordinator.activeView = view
         container.coordinator = context.coordinator
         view.onLayout = { [weak coordinator = context.coordinator, weak view] in
-            if let view { coordinator?.positionSuggestions(view) }
+            if let view {
+                coordinator?.positionSuggestions(view)
+                coordinator?.parent.onScroll(view.contentOffset)
+            }
         }
         return container
     }
@@ -181,6 +185,12 @@ struct CodeEditor: UIViewRepresentable {
             if let range = jump.range(in: text) {
                 view.selectedRange = range
                 view.scrollRangeToVisible(range)
+                if let position = jump.readingPosition {
+                    DispatchQueue.main.async { [weak view, weak coordinator = context.coordinator] in
+                        guard let view, coordinator?.lastJump == jump.id else { return }
+                        position.restoreOffset(in: view)
+                    }
+                }
             }
         }
     }
@@ -343,6 +353,7 @@ struct BasicCodeEditor: UIViewRepresentable {
     var indexDatabase: URL? = nil
     var relativePath = ""
     var onCursor: (Int) -> Void = { _ in }
+    var onScroll: (CGPoint) -> Void = { _ in }
     var action: EditorAction? = nil
     var fontSize=15.0
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -400,6 +411,12 @@ struct BasicCodeEditor: UIViewRepresentable {
             if let range = jump.range(in: text) {
                 view.selectedRange = range
                 view.scrollRangeToVisible(range)
+                if let position = jump.readingPosition {
+                    DispatchQueue.main.async { [weak view, weak coordinator = context.coordinator] in
+                        guard let view, coordinator?.lastJump == jump.id else { return }
+                        position.restoreOffset(in: view)
+                    }
+                }
             }
         }
     }
@@ -465,6 +482,7 @@ struct BasicCodeEditor: UIViewRepresentable {
         }
         func textViewDidBeginEditing(_ textView: UITextView) { activeView = textView; schedule(textView) }
         func textViewDidEndEditing(_ textView: UITextView) { completionTask?.cancel(); clearSuggestions(); activeView = nil }
+        func scrollViewDidScroll(_ scrollView: UIScrollView) { parent.onScroll(scrollView.contentOffset) }
         func textViewDidChangeSelection(_ textView: UITextView) { parent.onCursor(textView.selectedRange.location); schedule(textView) }
         var lastJump: UUID?
         var lastAction: UUID?
@@ -496,7 +514,9 @@ struct EditorJump {
     let line: Int
     var offset: Int? = nil
     var length: Int = 0
+    var readingPosition: WorkspaceReadingPosition? = nil
     func range(in text: String) -> NSRange? {
+        if let readingPosition { return readingPosition.cursorRange(in: text) }
         if let offset {
             guard offset>=0,length>=0,offset<=text.utf16.count,length<=text.utf16.count-offset else{return nil}
             let range=NSRange(location:offset,length:length)
@@ -524,5 +544,17 @@ enum CompletionPrefix {
               let index = String.Index(utf16Offset: cursor, in: source).samePosition(in: source) else { return nil }
         let token = String(source[..<index].reversed().prefix(129).prefix { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "$" }.reversed())
         return token.isEmpty || token.count > 128 ? nil : token
+    }
+}
+
+
+private extension WorkspaceReadingPosition {
+    func restoreOffset(in view: UIScrollView) {
+        guard let scrollX, let scrollY else { return }
+        view.layoutIfNeeded()
+        let inset = view.adjustedContentInset
+        let maxX = max(-inset.left, view.contentSize.width - view.bounds.width + inset.right)
+        let maxY = max(-inset.top, view.contentSize.height - view.bounds.height + inset.bottom)
+        view.setContentOffset(CGPoint(x: min(CGFloat(scrollX), maxX), y: min(CGFloat(scrollY), maxY)), animated: false)
     }
 }

@@ -102,22 +102,62 @@ struct WorkspaceTabsView:View {
     }
 }
 
-struct QuickOpenView:View {
-    let paths:[String]
-    let open:(String)->Void
+struct QuickOpenView: View {
+    let paths: [String]
+    var recent: [String] = []
+    let open: (String) -> Void
     @Environment(\.dismiss) private var dismiss
-    @FocusState private var focused:Bool
-    @State private var query=""
-    private var matches:[String] {
-        Array(paths.lazy.filter{query.isEmpty || $0.localizedCaseInsensitiveContains(query)}.prefix(200))
+    @State private var query = ""
+    @State private var results: [String] = []
+    @State private var appliedQuery: String?
+
+    private var recentFiles: [String] { Array(recent.prefix(8)) }
+    private var matches: [String] {
+        guard query.isEmpty else { return appliedQuery == query ? results : [] }
+        let seen = Set(recentFiles)
+        return Array(paths.lazy.filter { !seen.contains($0) }.prefix(200))
     }
-    var body:some View {
+
+    var body: some View {
         NavigationStack {
-            List(matches,id:\.self){path in
-                Button {open(path);dismiss()} label:{Label(path,systemImage:"doc.text").lineLimit(2)}
-            }.searchable(text:$query,prompt:"File name or path")
+            List {
+                if query.isEmpty, !recentFiles.isEmpty {
+                    Section("Recent files") { ForEach(recentFiles, id: \.self, content: row) }
+                }
+                if !query.isEmpty && appliedQuery != query {
+                    ProgressView("Searching files…")
+                } else if matches.isEmpty && (recentFiles.isEmpty || !query.isEmpty) {
+                    ContentUnavailableView("No matching files", systemImage: "magnifyingglass")
+                } else if !matches.isEmpty {
+                    Section(query.isEmpty ? "Files" : "Results") { ForEach(matches, id: \.self, content: row) }
+                }
+            }
+            .searchable(text: $query, prompt: "File name or path")
             .navigationTitle("Quick Open")
-            .toolbar {Button("Done"){dismiss()}}
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() } }
+            .task(id: query) { await search(query) }
         }
+    }
+
+    private func row(_ path: String) -> some View {
+        Button { open(path); dismiss() } label: { Label(path, systemImage: "doc.text").lineLimit(2) }
+    }
+
+    private func search(_ term: String) async {
+        let finder = WorkspaceFuzzyQuery(term)
+        guard !finder.isEmpty else {
+            appliedQuery = term
+            results = term.isEmpty ? [] : Array(paths.prefix(200))
+            return
+        }
+        do {
+            try await Task.sleep(for: .milliseconds(120))
+            let work = Task.detached(priority: .userInitiated) { [paths] in finder.rankPaths(paths) }
+            let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            try Task.checkCancellation()
+            results = found
+            appliedQuery = term
+        } catch {}
     }
 }
