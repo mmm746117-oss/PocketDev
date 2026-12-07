@@ -36,8 +36,6 @@ struct WorkspaceExplorerView:View {
                 Menu {
                     Button("Expand all folders"){ expanded = tree.folders }
                     Button("Collapse all folders"){ expanded=[] }
-                    Button("New file"){create("",false)}
-                    Button("New folder"){create("",true)}
                 } label:{Image(systemName:"ellipsis.circle").accessibilityLabel("Explorer actions")}
             }.font(.caption).padding(10)
             Divider()
@@ -61,8 +59,12 @@ struct WorkspaceExplorerView:View {
                             Text(filter.isEmpty ? item.name:item.path).lineLimit(1).truncationMode(.middle)
                             Spacer(minLength:0)
                         }.padding(.leading,filter.isEmpty ? CGFloat(min(12,item.path.filter{$0=="/"}.count))*10:0)
+                        .font(.subheadline)
+                        .frame(minHeight:44)
                         .contentShape(Rectangle())
                     }.buttonStyle(.plain)
+                    .listRowInsets(EdgeInsets(top:0,leading:10,bottom:0,trailing:8))
+                    .listRowSeparator(.hidden)
                     .listRowBackground(selectedPath==item.path ? Color.accentColor.opacity(0.18):Color.clear)
                     .contextMenu {
                         if item.directory {

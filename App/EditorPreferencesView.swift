@@ -1,8 +1,22 @@
 import SwiftUI
 
+enum PocketDevAppearance {
+    static func accent(_ name:String) -> Color? {
+        switch name {
+        case "blue": return .blue
+        case "purple": return .purple
+        case "mint": return .mint
+        case "orange": return .orange
+        case "pink": return .pink
+        default: return nil
+        }
+    }
+}
+
 struct EditorPreferencesView:View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("editorAppearance") private var appearance="system"
+    @AppStorage("workspaceAccent") private var accent="system"
     @AppStorage("editorFontSize") private var fontSize=15.0
     @AppStorage("editorWrap") private var wrap=true
     @AppStorage("editorLineNumbers") private var lineNumbers=true
@@ -22,6 +36,22 @@ struct EditorPreferencesView:View {
                     Text("Light").tag("light")
                     Text("Dark").tag("dark")
                 }
+                Section("Theme") {
+                    Picker("Accent color", selection:$accent) {
+                        ForEach(["system","blue","purple","mint","orange","pink"],id:\.self) { value in
+                            Text(value.capitalized).tag(value)
+                        }
+                    }
+                    Menu("Apply theme preset", systemImage:"paintpalette") {
+                        Button("Classic Light") { appearance="light";palette="default";accent="blue" }
+                        Button("Classic Dark") { appearance="dark";palette="default";accent="blue" }
+                        Button("Ocean") { appearance="dark";palette="ocean";accent="mint" }
+                        Button("Violet") { appearance="dark";palette="violet";accent="purple" }
+                        Button("Forest") { appearance="dark";palette="forest";accent="mint" }
+                        Button("Amber") { appearance="dark";palette="amber";accent="orange" }
+                        Button("Paper") { appearance="light";palette="forest";accent="orange" }
+                    }
+                }
                 Section("Editor"){
                     LabeledContent("Font size",value:String(Int(fontSize)))
                     Slider(value:$fontSize,in:11...24,step:1)
@@ -39,6 +69,8 @@ struct EditorPreferencesView:View {
                         Text("Default").tag("default")
                         Text("Ocean").tag("ocean")
                         Text("Violet").tag("violet")
+                        Text("Forest").tag("forest")
+                        Text("Amber").tag("amber")
                         Text("Custom").tag("custom")
                     }
                     if palette=="custom"{
@@ -49,11 +81,18 @@ struct EditorPreferencesView:View {
                     }
                 }
                 Section("Preview"){
-                    Text("def hello():\n    print(\"Hello, PocketDev\")").font(.system(size:CGFloat(fontSize),design:.monospaced))
+                    let theme=PocketDevEditorTheme(size:fontSize,palette:palette,keyword:keyword,string:string,comment:comment)
+                    VStack(alignment:.leading,spacing:4) {
+                        Text("# Preview").foregroundStyle(Color(uiColor:theme.textColor(for:"comment") ?? theme.textColor))
+                        (Text("def ").foregroundColor(Color(uiColor:theme.textColor(for:"keyword") ?? theme.textColor)) +
+                         Text("hello():").foregroundColor(Color(uiColor:theme.textColor(for:"function") ?? theme.textColor)))
+                        (Text("    print(") + Text("\"Hello, PocketDev\"").foregroundColor(Color(uiColor:theme.textColor(for:"string") ?? theme.textColor)) + Text(")"))
+                    }.font(.system(size:CGFloat(fontSize),design:.monospaced))
                 }
-                Button("Restore defaults"){appearance="system";fontSize=15;wrap=true;lineNumbers=true;pageGuide=false;indent=4;keys=true;overview=false;palette="default";keyword="";string="";comment=""}
-            }.navigationTitle("Editor Settings").toolbar{Button("Done"){dismiss()}}
-        }
+                Button("Restore defaults"){appearance="system";accent="system";fontSize=15;wrap=true;lineNumbers=true;pageGuide=false;indent=4;keys=true;overview=false;palette="default";keyword="";string="";comment=""}
+            }.navigationTitle("Appearance & Editor").toolbar{Button("Done"){dismiss()}}
+        }.preferredColorScheme(appearance=="light" ? .light:appearance=="dark" ? .dark:nil)
+            .tint(PocketDevAppearance.accent(accent))
     }
 }
 

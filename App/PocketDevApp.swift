@@ -29,6 +29,7 @@ struct WorkspaceView: View {
     @State private var formatFile:URL?
     @State private var formatSnapshot=""
     @AppStorage("editorAppearance") private var editorAppearance="system"
+    @AppStorage("workspaceAccent") private var workspaceAccent="system"
     @AppStorage("editorFontSize") private var editorFontSize=15.0
     @AppStorage("editorWrap") private var editorWrap=true
     @AppStorage("editorLineNumbers") private var editorLineNumbers=true
@@ -160,17 +161,22 @@ struct WorkspaceView: View {
             .navigationTitle(projectName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                Button { prepareCreate("",false) } label: { Image(systemName: "plus").accessibilityLabel("New file") }
+                Menu {
+                    Button("New file", systemImage:"doc.badge.plus") { prepareCreate("",false) }.accessibilityIdentifier("workspace.new-file")
+                    Button("New folder", systemImage:"folder.badge.plus") { prepareCreate("",true) }
+                    Button("Import file", systemImage:"square.and.arrow.down") { showImport=true }
+                } label: { Image(systemName:"plus").accessibilityLabel("Create or import") }
+                .accessibilityIdentifier("workspace.create-menu")
                 Button { showPalette=true } label: { Image(systemName:"command").accessibilityLabel("Command Palette") }.accessibilityIdentifier("workspace.command-palette").keyboardShortcut("p",modifiers:[.command,.shift])
                 Menu {
                     Button("Switch project",systemImage:"folder"){showProjects=true}
-                    Button("Import file",systemImage:"square.and.arrow.down"){showImport=true}
-                    Button("Execution backends", systemImage: "point.3.connected.trianglepath.dotted") { showExecutionBackends = true }
+                    Button("Refresh files",systemImage:"arrow.clockwise"){refresh()}
+                    if horizontalSizeClass == .compact { Button("Execution backends", systemImage:"point.3.connected.trianglepath.dotted") { showExecutionBackends=true } }
                     Button("Project Tasks", systemImage: "checklist") { if save() { showProjectTasks = true } }
                     Button("Project Trash", systemImage: "trash") { openTrash() }
                 } label:{Image(systemName:"folder.badge.gearshape").accessibilityLabel("Project management")}
                 Button { showQuickOpen = true } label: { Image(systemName:"doc.text.magnifyingglass").accessibilityLabel("Quick Open") }.keyboardShortcut("p",modifiers:.command)
-                Button { if save() { showSearch = true } } label: { Image(systemName: "magnifyingglass").accessibilityLabel("Search workspace") }
+                if horizontalSizeClass == .compact { Button { if save() { showSearch=true } } label: { Image(systemName:"magnifyingglass").accessibilityLabel("Search workspace") } }
                 if horizontalSizeClass == .compact {
                     Menu {
                         Button("Terminal",systemImage:"terminal") { toggleTerminal() }
@@ -179,21 +185,7 @@ struct WorkspaceView: View {
                         Button("Source Control",systemImage:"arrow.triangle.branch") { if save() { showGit = true } }
                         #endif
                     } label: { Image(systemName:"ellipsis.circle").accessibilityLabel("Workspace actions") }
-                } else {
-                    Button("Terminal") { toggleTerminal() }
-                    Button { if save() { showDiagnostics = true } } label: { Label("Diagnostics", systemImage: "stethoscope") }
-                    #if NATIVE_GIT
-                    Button { if save() { showGit = true } } label: { Label("Source Control", systemImage: "arrow.triangle.branch") }
-                    #endif
                 }
-            }
-            .safeAreaInset(edge: .bottom) {
-                HStack {
-                    Button("New file") { prepareCreate("",false) }.accessibilityIdentifier("workspace.new-file")
-                    Button("New folder") { prepareCreate("",true) }
-                    Spacer()
-                    Button { refresh() } label: { Image(systemName: "arrow.clockwise") }
-                }.padding()
             }
         } detail: {
             workspaceDetail
@@ -201,6 +193,7 @@ struct WorkspaceView: View {
         .sheet(isPresented: $showCompactChat, onDismiss: openPendingChatDestination) { NavigationStack { chatPane.navigationTitle("AI Chat").toolbar{Button("Done"){showCompactChat=false}} } }
         .sheet(isPresented:$showQuickOpen) { QuickOpenView(paths:orderedPaths,recent:Array(tabs.reversed()).map{relativeName($0)},open:openPath) }
         .preferredColorScheme(editorAppearance=="light" ? .light:editorAppearance=="dark" ? .dark:nil)
+        .tint(PocketDevAppearance.accent(workspaceAccent))
         .sheet(isPresented:$showEditorSettings){EditorPreferencesView()}
         .sheet(isPresented:$showSnippets,onDismiss:{
             let value=pendingSnippet;pendingSnippet=nil
@@ -702,7 +695,9 @@ struct WorkspaceView: View {
                         Spacer()
                         layoutMenu
                         if let file = runnableFile { runFileButton(file) }
-                        Button(action:toggleChat) {Image(systemName:"bubble.left.and.bubble.right").accessibilityLabel("AI Chat")}.keyboardShortcut("i",modifiers:[.command,.shift])
+                        if horizontalSizeClass == .compact || columnVisibility == .detailOnly {
+                            Button(action:toggleChat) {Image(systemName:"sparkles").accessibilityLabel("AI Chat")}.keyboardShortcut("i",modifiers:[.command,.shift])
+                        }
                         Button{openFind()}label:{Image(systemName:"magnifyingglass").accessibilityLabel("Find and replace")}.keyboardShortcut("f",modifiers:.command).disabled(loaded != selected || selected.pathExtension.lowercased()=="wasm")
                         Menu("Editor") {
                             Button(terminalVisible ? "Hide terminal" : "Show terminal") { toggleTerminal() }
@@ -727,7 +722,7 @@ struct WorkspaceView: View {
                             Button("Inspect symbol") { showInspection = true }.disabled(loaded != selected || preview)
                             Button("Live language intelligence…") { showLiveIntelligence = true }.disabled(loaded != selected || preview || CodeIntelligence.Language.detect(selected) == .plain)
                             Button("Remote execution…") { showRemote = true }.disabled(loaded != selected || preview || RemoteRunProtocol.Language.detect(relativeName(selected)) == nil)
-                            Button("Open AI Chat…") { openAssistant() }
+                            Button("Open AI Chat…") { openAssistant() }.keyboardShortcut("i",modifiers:[.command,.shift])
                             Button("Project Agent — create and edit files"){if save(){showProjectAgent=true}}
                             Button("AI verification tasks"){if save(){showAgentTasks=true}}
                             Button("Advanced Coding Agent…") { if saveSplit(){clearSplit();showAgent = true} }.disabled(loaded != selected || preview || selected.pathExtension.lowercased() == "wasm")
@@ -1015,7 +1010,7 @@ struct WorkspaceView: View {
         let destinations: [(WorkspaceCommand, String)] = [
             (.explorer, "Explorer"), (.search, "Workspace search"), (.git, "Source Control"),
             (.backends, "Run and debug"), (.terminal, "Terminal"), (.actions, "GitHub Actions"),
-            (.chat, "AI assistant"), (.diagnostics, "Diagnostics"), (.settings, "Editor settings")
+            (.chat, "AI assistant"), (.diagnostics, "Diagnostics"), (.settings, "Appearance & Editor")
         ]
         return destinations.compactMap { command, title in
             guard let entry = entries[command] else { return nil }

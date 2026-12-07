@@ -51,6 +51,14 @@ final class PocketDevEditorTheme:Runestone.Theme {
         case ("violet","string"):return adaptive("8A4725","FFC18E")
         case ("violet","comment"):return adaptive("686173","B6ADC7")
         case ("violet","function"):return adaptive("075F73","7ADCEB")
+        case ("forest","keyword"):return adaptive("005D45","8DDBA6")
+        case ("forest","string"):return adaptive("854319","F3CB88")
+        case ("forest","comment"):return adaptive("536B60","A6BDB0")
+        case ("forest","function"):return adaptive("245C90","8BC9E3")
+        case ("amber","keyword"):return adaptive("8A4300","FFC36A")
+        case ("amber","string"):return adaptive("356327","B0E0A0")
+        case ("amber","comment"):return adaptive("6C6154","B9ADA0")
+        case ("amber","function"):return adaptive("71419A","D8B5FF")
         default:return base.textColor(for:highlightName)
         }
     }

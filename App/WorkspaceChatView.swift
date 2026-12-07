@@ -38,6 +38,8 @@ struct WorkspaceChatView:View {
     @State private var reviewContext=false
     @State private var contextPreview=""
     @State private var consent=false
+    @State private var showSendReview=false
+    @State private var reviewedInputs:[String]?
     @State private var busy=false
     @State private var status=""
     @State private var task:Task<Void,Never>?
@@ -61,6 +63,21 @@ struct WorkspaceChatView:View {
             .confirmationDialog("Delete this project's saved conversation?", isPresented: $deleteArchive, titleVisibility: .visible) {
                 Button("Delete local transcript", role: .destructive) { archive(2) }
                 Button("Cancel", role: .cancel) {}
+            }
+            .confirmationDialog("Send to AI provider?", isPresented: $showSendReview, titleVisibility: .visible) {
+                Button("Send request") {
+                    guard reviewedInputs == requestInputs, canSend else {
+                        reviewedInputs=nil
+                        status="Request changed. Review and send again."
+                        return
+                    }
+                    reviewedInputs=nil
+                    consent=true
+                    send()
+                }
+                Button("Cancel", role: .cancel) { reviewedInputs=nil }
+            } message: {
+                Text(sendSummary)
             }
             .sheet(isPresented: $settings) { providerSettings }
             .sheet(isPresented: $showAttachments) { attachmentPicker }
@@ -91,7 +108,7 @@ struct WorkspaceChatView:View {
         .onChange(of: path) { _, _ in consent = false }
         .onChange(of: source) { _, _ in consent = false }
         .onChange(of: reviewContext) { _, visible in if !visible { contextPreview = "" } }
-        .onDisappear { task?.cancel(); key = ""; contextPreview = ""; partial = "" }
+        .onDisappear { task?.cancel(); key = ""; contextPreview = ""; partial = ""; reviewedInputs=nil; showSendReview=false }
     }
 
     private var chatHeader: some View {
@@ -123,8 +140,12 @@ struct WorkspaceChatView:View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if turns.isEmpty {
-                        Text("Ask a coding question or propose an edit to the active file. Configure your own API key first.")
-                            .font(.caption).foregroundStyle(.secondary)
+                        if key.isEmpty || model.isEmpty {
+                            Text("Connect a model to start coding with AI.").font(.caption).foregroundStyle(.secondary)
+                            Button("Set up AI", systemImage:"gearshape") { settings=true }.buttonStyle(.bordered)
+                        } else {
+                            Text("Ask a question, propose an edit, or open Agent for project-wide changes.").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     ForEach(turns.indices, id: \.self) { index in chatTurn(turns[index]) }
                     if let proposal, let captured { proposalReview(proposal, captured: captured) }
@@ -183,56 +204,66 @@ struct WorkspaceChatView:View {
     }
 
     private var canSend: Bool {
-        !busy && consent && !key.isEmpty && !model.isEmpty &&
-            !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (!edit || source != nil)
+        !busy && !key.isEmpty && !model.isEmpty &&
+            !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (!edit || (source != nil && includeFile))
     }
 
-    private var chatMode: some View {
-        Picker("Mode", selection: $edit) {
-            Text("Ask").tag(false)
-            Text("Edit").tag(true)
-        }
-        .pickerStyle(.segmented)
-        .onChange(of: edit) { _, value in includeFile = value; consent = false }
+    // Approval is bound to the current inputs, including the exact selected source.
+    private var requestInputs: [String] {
+        var values = [provider.rawValue, endpoint, model, key, prompt, String(tokens), String(streaming),
+                      String(edit), String(includeFile), String(includeHistory)]
+        if includeFile { values += [path ?? "", source ?? ""] }
+        for item in attachments { values += [item.path, item.text] }
+        if includeHistory { for turn in turns { values += [turn.question, turn.answer] } }
+        return values
     }
 
-    private var agentButton: some View {
-        Button("Agent", action: projectAgent)
-            .buttonStyle(.bordered)
-            .accessibilityLabel("Open Project Agent")
-            .accessibilityHint("Propose and review changes across project files")
+    private var sendSummary: String {
+        let active = includeFile ? (path ?? "None") : "None"
+        let files = attachments.isEmpty ? "None" : attachments.map(\.path).joined(separator: ", ")
+        return "Provider: \(provider.rawValue) · \(model)\nEndpoint: \(endpoint)\nActive file: \(active)\nAdditional files: \(files)\nConversation history: \(includeHistory ? "Included" : "Not included")\nYour prompt and selected context will leave this device."
     }
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    chatMode
-                    agentButton
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    chatMode
-                    agentButton
-                }
-            }
-            Toggle("Include active file", isOn: $includeFile).disabled(edit || source == nil).font(.caption)
+        VStack(alignment: .leading, spacing: 7) {
             if includeFile, let path, let source {
-                Button("Review \(path) (\(source.utf8.count) bytes)") {
-                    contextPreview = source
-                    reviewContext = true
-                }.font(.caption).lineLimit(2)
+                HStack(spacing: 4) {
+                    Button {
+                        contextPreview=source
+                        reviewContext=true
+                    } label: { Label(path, systemImage:"doc.text").lineLimit(1) }
+                    if !edit {
+                        Button { includeFile=false } label: { Image(systemName:"xmark.circle.fill") }
+                            .accessibilityLabel("Remove active file context")
+                    }
+                }.font(.caption)
             }
-            Button("Project context (\(attachments.count) files)", systemImage: "paperclip") {
-                showAttachments = true
-            }.font(.caption)
-            Toggle("Include recent conversation", isOn: $includeHistory).font(.caption)
-            TextEditor(text: $prompt).font(.body).frame(height: 86)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.25)))
-            Toggle("Authorize this request", isOn: $consent).font(.caption)
-            HStack {
-                Spacer()
-                Button("Send", systemImage: "arrow.up.circle.fill") { send() }
-                    .buttonStyle(.borderedProminent).disabled(!canSend)
+            if !attachments.isEmpty {
+                Button("\(attachments.count) attached files", systemImage:"paperclip") { showAttachments=true }.font(.caption)
+            }
+            TextField(edit ? "Describe an edit…" : "Ask about your code…", text:$prompt, axis:.vertical)
+                .font(.body).lineLimit(2...5).padding(8)
+                .background(Color.secondary.opacity(0.08), in:RoundedRectangle(cornerRadius:8))
+                .accessibilityIdentifier("chat.prompt")
+            HStack(spacing:8) {
+                Menu {
+                    Button("Ask", systemImage:"bubble.left") { edit=false;includeFile=false;consent=false }
+                    Button("Edit", systemImage:"pencil") { edit=true;includeFile=true;consent=false }.disabled(source == nil)
+                    Button("Open Project Agent", systemImage:"sparkles", action:projectAgent)
+                } label: { Label(edit ? "Edit" : "Ask", systemImage:"chevron.down").font(.caption) }
+                .accessibilityLabel("AI mode")
+                Menu {
+                    Toggle("Attach active file", isOn:$includeFile).disabled(edit || source == nil)
+                    Button("Choose project files…", systemImage:"folder") { showAttachments=true }
+                    Toggle("Include recent conversation", isOn:$includeHistory)
+                } label: { Image(systemName:"paperclip").frame(minWidth:44,minHeight:44) }
+                .accessibilityLabel("AI context")
+                Spacer(minLength:0)
+                Button {
+                    reviewedInputs=requestInputs
+                    showSendReview=true
+                } label: { Image(systemName:"arrow.up.circle.fill").font(.title2).frame(minWidth:44,minHeight:44) }
+                    .accessibilityLabel("Review and send").disabled(!canSend)
             }
         }.padding(10).disabled(busy)
     }

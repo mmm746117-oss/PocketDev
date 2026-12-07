@@ -4,6 +4,8 @@ name: Create and run a first local JavaScript file
 - launchApp:
     clearState: true
 - tapOn:
+    id: workspace.create-menu
+- tapOn:
     id: workspace.new-file
 - tapOn:
     id: workspace.new-path

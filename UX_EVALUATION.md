@@ -89,3 +89,7 @@ Source walkthrough of the routing follow-up found that available destinations ha
 | K Performance | Explorer data-structure benchmark | Measure end-to-end app startup, editor/terminal latency, memory, indexing and thermal behavior on M1. |
 | L Desktop readiness | Versioned portable task/worker contracts and Linux core tests | Native Windows client, installed toolchain discovery, low-spec qualification and project interchange. |
 | M Testing | Portable regressions, in-app fixtures, authoring of XCUI/Maestro flows and device checklist | Execute simulator/device UX flows and private service acceptance separately. |
+
+
+## UI refinement follow-up — 2026-12-07
+User screenshot shows root creation duplicated across toolbar/footer/Explorer menu, and chat switches taking persistent space. Candidate consolidates root creation and regular-width toolbar destinations, adds compact Explorer rows, moves AI mode/context into menus, and replaces persistent authorization switch with deliberate review/send confirmation. Appearance presets and accent controls are accessible in settings. Verify one root create control, compact navigation, no request on cancel or stale review, no automatic file upload in Ask, Edit active file requirement, Agent review, theme persistence and token preview. Source-only changes; simulator/device and interaction counts remain unverified.
