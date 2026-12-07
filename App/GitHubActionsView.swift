@@ -10,7 +10,10 @@ struct GitHubActionsView: View {
     @State private var runs: [GitHubActionsProtocol.Run] = []
     @State private var workflowID: Int?
     @State private var gitRef = ""
+    @State private var inputJSON = ""
+    @State private var approvedInputs: [String: String] = [:]
     @State private var busy = false
+    @State private var requestTask: Task<Void, Never>?
     @State private var confirmDispatch = false
     @State private var status = ""
     @State private var dispatchedRun: Int?
@@ -23,13 +26,17 @@ struct GitHubActionsView: View {
                     dispatchSection(repository)
                     recentRuns(repository)
                 }
-                if busy { ProgressView("Contacting GitHub…") }
+                if busy {
+                    ProgressView("Contacting GitHub…")
+                    Button("Stop waiting", role: .cancel) { requestTask?.cancel() }
+                }
                 if !status.isEmpty { Text(status).font(.caption).textSelection(.enabled) }
             }
             .navigationTitle("GitHub Actions")
             .toolbar { Button("Done") { dismiss() }.disabled(busy) }
         }
         .interactiveDismissDisabled(busy)
+        .onDisappear { requestTask?.cancel() }
         .onChange(of: repositoryText) { _, _ in clearResults() }
         .onChange(of: token) { _, _ in clearResults() }
         .confirmationDialog("Dispatch GitHub workflow?", isPresented: $confirmDispatch, titleVisibility: .visible) {
@@ -62,9 +69,14 @@ struct GitHubActionsView: View {
             }
             TextField("Branch or tag", text: $gitRef)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button("Review dispatch") { confirmDispatch = true }
+            DisclosureGroup("Workflow inputs (optional)") {
+                TextEditor(text: $inputJSON).font(.caption.monospaced()).frame(minHeight: 90)
+                Text("Enter a JSON object with string values, such as {\"configuration\":\"Release\"}. Configure secrets in GitHub.")
+                    .font(.caption)
+            }
+            Button("Review dispatch") { reviewDispatch() }
                 .disabled(workflowID == nil || token.isEmpty || !GitHubActionsProtocol.validRef(gitRef))
-            Text("Runs the workflow from GitHub. Only workflow_dispatch workflows with default or optional inputs are supported here.")
+            Text("Runs a manual workflow from GitHub. Check the workflow's required inputs before dispatch.")
                 .font(.caption)
             if let dispatchedRun, let link = repository.webRun(dispatchedRun) {
                 Link("Open dispatched run", destination: link)
@@ -92,7 +104,9 @@ struct GitHubActionsView: View {
 
     private var dispatchDescription: String {
         let name = workflows.first { $0.id == workflowID }?.name ?? "Workflow"
-        return [name, loadedRepository?.name ?? "", gitRef,
+        let keys = approvedInputs.keys.sorted().joined(separator: ", ")
+        let inputSummary = keys.isEmpty ? "Workflow defaults" : "Inputs: " + keys
+        return [name, loadedRepository?.name ?? "", gitRef, inputSummary,
                 "GitHub may use your Actions allowance or bill this workload. Local changes are never uploaded by dispatch."]
             .joined(separator: "\n")
     }
@@ -102,6 +116,8 @@ struct GitHubActionsView: View {
         workflows = []
         runs = []
         workflowID = nil
+        inputJSON = ""
+        approvedInputs = [:]
         dispatchedRun = nil
         status = ""
     }
@@ -113,8 +129,8 @@ struct GitHubActionsView: View {
             let credential = token
             busy = true
             status = ""
-            Task { @MainActor in
-                defer { busy = false }
+            requestTask = Task { @MainActor in
+                defer { busy = false; requestTask = nil }
                 do {
                     let api = GitHubActionsClient()
                     let workflows = try await api.metadata(GitHubActionsProtocol.Workflows.self, operation: .workflows,
@@ -131,16 +147,23 @@ struct GitHubActionsView: View {
         } catch { status = GitHubRunView.message(for: error) }
     }
 
+    private func reviewDispatch() {
+        do {
+            approvedInputs = try GitHubActionsProtocol.parseInputs(inputJSON)
+            confirmDispatch = true
+        } catch { status = GitHubRunView.message(for: error) }
+    }
+
     private func dispatch() {
         guard !busy, let repository = loadedRepository, let workflowID else { return }
-        let ref = gitRef, credential = token
+        let ref = gitRef, credential = token, inputs = approvedInputs
         busy = true
         status = ""
         dispatchedRun = nil
-        Task { @MainActor in
-            defer { busy = false }
+        requestTask = Task { @MainActor in
+            defer { busy = false; requestTask = nil }
             do {
-                dispatchedRun = try await GitHubActionsClient().dispatch(workflow: workflowID, ref: ref,
+                dispatchedRun = try await GitHubActionsClient().dispatch(workflow: workflowID, ref: ref, inputs: inputs,
                                                                          repository: repository, token: credential)
                 status = "GitHub accepted dispatch. Reload to see the latest run status."
             } catch {
@@ -159,6 +182,7 @@ struct GitHubRunView: View {
     @State private var artifacts: [GitHubActionsProtocol.Artifact] = []
     @State private var status = ""
     @State private var busy = false
+    @State private var requestTask: Task<Void, Never>?
     @State private var confirmCancel = false
     @State private var exporting = false
     @State private var archive = GitHubArchiveDocument(data: Data())
@@ -170,12 +194,16 @@ struct GitHubRunView: View {
             identity
             jobSection
             artifactSection
-            if busy { ProgressView("Contacting GitHub…") }
+            if busy {
+                ProgressView("Contacting GitHub…")
+                Button("Stop waiting", role: .cancel) { requestTask?.cancel() }
+            }
             if !status.isEmpty { Text(status).font(.caption).textSelection(.enabled) }
         }
         .navigationTitle("Run #\(run.runNumber)")
         .toolbar { Button("Refresh") { refresh() }.disabled(busy) }
         .task { refresh() }
+        .onDisappear { requestTask?.cancel() }
         .confirmationDialog("Cancel this run on GitHub?", isPresented: $confirmCancel, titleVisibility: .visible) {
             Button("Cancel GitHub run", role: .destructive) { cancel() }
             Button("Keep running", role: .cancel) {}
@@ -257,15 +285,16 @@ struct GitHubRunView: View {
         guard !busy else { return }
         busy = true
         status = ""
-        Task { @MainActor in
-            defer { busy = false }
+        requestTask = Task { @MainActor in
+            defer { busy = false; requestTask = nil }
             do { try await action() } catch { status = Self.message(for: error) }
         }
     }
 
     static func message(for error: Error) -> String {
         // Never surface a signed redirect URL, server body or credential in the UI.
-        (error as? GitHubActionsProtocol.Failure)?.errorDescription ?? "The GitHub request did not complete. Check connectivity and try again."
+        if Task.isCancelled || error is CancellationError { return "Stopped waiting for GitHub." }
+        return (error as? GitHubActionsProtocol.Failure)?.errorDescription ?? "The GitHub request did not complete. Check connectivity and try again."
     }
 }
 

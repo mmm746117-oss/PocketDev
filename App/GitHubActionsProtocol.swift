@@ -78,22 +78,47 @@ enum GitHubActionsProtocol {
         var mayExport: Bool { id > 0 && !expired && (1...archiveLimit).contains(sizeInBytes) && sha256 != nil }
     }
 
+    struct Codespaces: Decodable { let codespaces: [Codespace] }
+    struct Codespace: Decodable, Identifiable {
+        let id: Int
+        let name: String
+        let displayName: String?
+        let state: String
+        let webUrl: String?
+
+        var browserURL: URL? {
+            guard (1...100).contains(name.utf8.count),
+                  name.utf8.allSatisfy({ (48...57).contains($0) || (97...122).contains($0) || $0 == 45 }),
+                  let webUrl, let components = URLComponents(string: webUrl), components.scheme == "https",
+                  components.user == nil, components.password == nil, components.port == nil,
+                  components.query == nil, components.fragment == nil else { return nil }
+            if components.host == name + ".github.dev", components.path.isEmpty || components.path == "/" {
+                return components.url
+            }
+            if components.host == "github.com", components.path == "/codespaces/" + name {
+                return components.url
+            }
+            return nil
+        }
+    }
+
     struct DispatchReceipt: Decodable { let workflowRunId: Int }
 
     enum Operation {
-        case workflows, recentRuns, run(Int), jobs(Int), artifacts(Int), archive(Int)
-        case dispatch(workflow: Int, ref: String)
+        case workflows, recentRuns, run(Int), jobs(Int), artifacts(Int), archive(Int), codespaces
+        case dispatch(workflow: Int, ref: String, inputs: [String: String] = [:])
         case cancel(Int)
     }
 
     enum Failure: LocalizedError {
-        case repository, ref, token, invalid, response, archive, http(Int)
+        case repository, ref, token, inputs, invalid, response, archive, http(Int)
 
         var errorDescription: String? {
             switch self {
             case .repository: return "Enter a GitHub repository as owner/repository."
             case .ref: return "Enter a valid Git branch or tag."
             case .token: return "Enter a valid GitHub token with access to this repository."
+            case .inputs: return "Enter up to ten workflow inputs as a JSON object with string values, within 16 KiB."
             case .invalid: return "Invalid GitHub workflow, run or artifact identifier."
             case .response: return "GitHub returned an unexpected response."
             case .archive: return "The artifact expired, exceeded 64 MiB or could not be verified."
@@ -116,23 +141,34 @@ enum GitHubActionsProtocol {
         var query: [URLQueryItem] = []
         var body: Data?
         var method = "GET"
+        var actionsPrefix = "/actions"
         func id(_ value: Int) throws -> String {
             guard value > 0 else { throw Failure.invalid }
             return String(value)
         }
         switch operation {
         case .workflows: relativePath = "/workflows"; query = [URLQueryItem(name: "per_page", value: "50")]
+        case .codespaces:
+            guard !token.isEmpty else { throw Failure.token }
+            actionsPrefix = ""
+            relativePath = "/codespaces"
+            query = [URLQueryItem(name: "per_page", value: "30")]
         case .recentRuns: relativePath = "/runs"; query = [URLQueryItem(name: "per_page", value: "30")]
         case .run(let run): relativePath = "/runs/" + (try id(run))
         case .jobs(let run): relativePath = "/runs/" + (try id(run)) + "/jobs"; query = [URLQueryItem(name: "per_page", value: "50")]
         case .artifacts(let run): relativePath = "/runs/" + (try id(run)) + "/artifacts"; query = [URLQueryItem(name: "per_page", value: "50")]
         case .archive(let artifact): relativePath = "/artifacts/" + (try id(artifact)) + "/zip"
-        case .dispatch(let workflow, let ref):
+        case .dispatch(let workflow, let ref, let inputs):
             guard !token.isEmpty else { throw Failure.token }
             guard validRef(ref) else { throw Failure.ref }
             relativePath = "/workflows/" + (try id(workflow)) + "/dispatches"
             method = "POST"
-            body = try JSONEncoder().encode(["ref": ref])
+            struct DispatchBody: Encodable {
+                let ref: String
+                let inputs: [String: String]?
+            }
+            try validateInputs(inputs)
+            body = try JSONEncoder().encode(DispatchBody(ref: ref, inputs: inputs.isEmpty ? nil : inputs))
         case .cancel(let run):
             guard !token.isEmpty else { throw Failure.token }
             relativePath = "/runs/" + (try id(run)) + "/cancel"
@@ -142,7 +178,7 @@ enum GitHubActionsProtocol {
         var endpoint = URLComponents()
         endpoint.scheme = "https"
         endpoint.host = "api.github.com"
-        endpoint.path = "/repos/" + repository.name + "/actions" + relativePath
+        endpoint.path = "/repos/" + repository.name + actionsPrefix + relativePath
         endpoint.queryItems = query.isEmpty ? nil : query
         guard let url = endpoint.url else { throw Failure.invalid }
         var request = URLRequest(url: url)
@@ -153,6 +189,25 @@ enum GitHubActionsProtocol {
         if !token.isEmpty { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         return request
+    }
+
+    static func parseInputs(_ source: String) throws -> [String: String] {
+        if source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return [:] }
+        guard source.utf8.count <= 16_384,
+              let inputs = try? JSONDecoder().decode([String: String].self, from: Data(source.utf8)) else {
+            throw Failure.inputs
+        }
+        try validateInputs(inputs)
+        return inputs
+    }
+
+    private static func validateInputs(_ inputs: [String: String]) throws {
+        guard inputs.count <= 10, inputs.reduce(0, { $0 + $1.key.utf8.count + $1.value.utf8.count }) <= 16_384,
+              inputs.allSatisfy({ key, value in
+                  (1...100).contains(key.utf8.count) &&
+                  key.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45, 95].contains($0) }
+                      && !value.contains("\0")
+              }) else { throw Failure.inputs }
     }
 
     static func validRef(_ ref: String) -> Bool {

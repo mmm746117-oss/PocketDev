@@ -27,7 +27,7 @@ enum ExecutionRouter {
                   ? "Select a file supported by the remote worker."
                   : "Review the source bundle and authorize sending it to your trusted server."),
             .init(backend: .githubActions, available: true, reason: "Inspect or dispatch a workflow from a GitHub repository. Uses the repository's remote files and Actions allowance."),
-            .init(backend: .codespaces, available: false, reason: "Persistent Codespaces sessions are not available in this build.")
+            .init(backend: .codespaces, available: true, reason: "List existing sessions for a repository and open one in your browser.")
         ]
     }
 }

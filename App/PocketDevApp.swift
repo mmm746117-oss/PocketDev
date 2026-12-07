@@ -104,6 +104,7 @@ struct WorkspaceView: View {
     @State private var showExecutionBackends = false
     @State private var nextExecutionBackend: ExecutionRouter.Backend?
     @State private var showGitHubActions = false
+    @State private var showCodespaces = false
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var cursorOffset = 0
@@ -236,6 +237,7 @@ struct WorkspaceView: View {
             ExecutionBackendsView(file: loaded == selected && !preview ? loaded : nil) { nextExecutionBackend = $0 }
         }
         .sheet(isPresented: $showGitHubActions) { GitHubActionsView() }
+        .sheet(isPresented: $showCodespaces) { GitHubCodespacesView() }
         .sheet(isPresented: $showProjectTasks) {
             WorkspaceTasksView(root: root, save: save, refresh: refresh, openManifest: openFile)
         }
@@ -591,7 +593,7 @@ struct WorkspaceView: View {
         case .githubActions:
             showGitHubActions = true
         case .codespaces:
-            break
+            showCodespaces = true
         }
     }
 
@@ -743,6 +745,7 @@ struct WorkspaceView: View {
             .init("Project Trash", "trash"){openTrash()},
             .init("Execution backends", "point.3.connected.trianglepath.dotted"){showExecutionBackends=true},
             .init("GitHub Actions", "hammer"){showGitHubActions=true},
+            .init("GitHub Codespaces", "cloud"){showCodespaces=true},
             .init("Project Tasks", "checklist"){if save(){showProjectTasks=true}},
             .init("Search workspace","magnifyingglass"){if save(){showSearch=true}},
             .init("Replace in workspace","arrow.left.arrow.right"){if save(){showWorkspaceReplace=true}},

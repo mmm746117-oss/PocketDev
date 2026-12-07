@@ -39,11 +39,35 @@ struct WorkspaceTasksView: View {
         }
         .interactiveDismissDisabled(running || preparing)
         .task(id: revision) { await loadCatalog() }
-        .confirmationDialog("Run reviewed tasks?", isPresented: $confirmation, titleVisibility: .visible) {
-            Button(reviewed.count == 1 ? "Run task" : "Run tasks") { run() }
-            Button("Cancel", role: .cancel) { reviewed = [] }
-        } message: {
-            Text(confirmationMessage)
+        .sheet(isPresented: $confirmation) { reviewForm }
+    }
+
+    private var reviewForm: some View {
+        NavigationStack {
+            List {
+                Section("Run in this order") {
+                    ForEach(reviewed, id: \.definition.id) { item in
+                        VStack(alignment: .leading) {
+                            Text(item.definition.name)
+                            Text(item.definition.step.path + " · " + description(item.definition.step.kind))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if reviewed.contains(where: {
+                    $0.definition.step.kind == .runPython || $0.definition.step.kind == .runJavaScript
+                }) {
+                    Text("Run trusted code only. A script can access other project files.").font(.caption)
+                }
+                Button(reviewed.count == 1 ? "Run task" : "Run tasks") {
+                    confirmation = false
+                    run()
+                }.disabled(reviewed.isEmpty)
+            }
+            .navigationTitle("Review project tasks")
+            .toolbar {
+                Button("Cancel") { reviewed = []; confirmation = false }
+            }
         }
     }
 
@@ -125,16 +149,6 @@ struct WorkspaceTasksView: View {
                 }
             }
         }
-    }
-
-    private var confirmationMessage: String {
-        let lines = reviewed.map { item in
-            item.definition.name + " — " + item.definition.step.path
-        }
-        let warning = reviewed.contains {
-            $0.definition.step.kind == .runPython || $0.definition.step.kind == .runJavaScript
-        }
-        return lines.joined(separator: "\n") + (warning ? "\nRun trusted code only. A script can access other project files." : "")
     }
 
     @MainActor

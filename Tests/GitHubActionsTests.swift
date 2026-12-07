@@ -26,6 +26,19 @@ final class GitHubActionsTests: XCTestCase {
         XCTAssertEqual(receipt.workflowRunId, 42)
     }
 
+    func testWorkflowInputsAreBoundedAndEncodedAsData() throws {
+        let repo = try GitHubActionsProtocol.Repository("owner/repo")
+        let inputs = try GitHubActionsProtocol.parseInputs(#"{"configuration":"Release","run_tests":"true"}"#)
+        let request = try GitHubActionsProtocol.request(.dispatch(workflow: 42, ref: "main", inputs: inputs), repository: repo, token: "fixture")
+        let data = try XCTUnwrap(request.httpBody)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(json["ref"] as? String, "main")
+        XCTAssertEqual(json["inputs"] as? [String: String], inputs)
+        XCTAssertThrowsError(try GitHubActionsProtocol.parseInputs(#"{"run_tests":true}"#))
+        XCTAssertThrowsError(try GitHubActionsProtocol.parseInputs(#"{"invalid key":"value"}"#))
+        XCTAssertThrowsError(try GitHubActionsProtocol.request(.dispatch(workflow: 42, ref: "main", inputs: ["x": String(repeating: "a", count: 16_385)]), repository: repo, token: "fixture"))
+    }
+
     func testSignedAssetBoundaryAndArtifactMetadata() throws {
         let asset = try GitHubActionsProtocol.assetRequest("https://example.blob.core.windows.net/out/archive?sig=fixture")
         XCTAssertNil(asset.value(forHTTPHeaderField: "Authorization"))
@@ -47,12 +60,28 @@ final class GitHubActionsTests: XCTestCase {
                                                        expired: false, digest: artifact.digest).mayExport)
     }
 
+    func testCodespacesRepositoryScopeAndBrowserHandoff() throws {
+        let repo = try GitHubActionsProtocol.Repository("owner/repo")
+        XCTAssertThrowsError(try GitHubActionsProtocol.request(.codespaces, repository: repo, token: ""))
+        let request = try GitHubActionsProtocol.request(.codespaces, repository: repo, token: "fixture")
+        XCTAssertEqual(request.url?.absoluteString, "https://api.github.com/repos/owner/repo/codespaces?per_page=30")
+        XCTAssertEqual(request.httpMethod, "GET")
+        let data = Data(#"{"codespaces":[{"id":2,"name":"sample-name","display_name":"Sample","state":"Available","web_url":"https://sample-name.github.dev"}]}"#.utf8)
+        let session = try XCTUnwrap(try GitHubActionsProtocol.decode(GitHubActionsProtocol.Codespaces.self, from: data).codespaces.first)
+        XCTAssertEqual(session.browserURL?.host, "sample-name.github.dev")
+        for url in ["https://sample-name.github.dev.evil.example", "https://sample-name.github.dev/?token=example",
+                    "https://github.com/codespaces/other-name", "http://sample-name.github.dev"] {
+            let invalid = GitHubActionsProtocol.Codespace(id: 3, name: "sample-name", displayName: nil, state: "Available", webUrl: url)
+            XCTAssertNil(invalid.browserURL)
+        }
+    }
+
     func testRouterMakesLocalAndNetworkOptionsExplicit() {
         let js = URL(fileURLWithPath: "/project/main.js")
         let source = ExecutionRouter.choices(file: js, pythonAvailable: false)
-        XCTAssertEqual(source.filter(\.available).map(\.backend), [.local, .remoteWorker, .githubActions])
+        XCTAssertEqual(source.filter(\.available).map(\.backend), [.local, .remoteWorker, .githubActions, .codespaces])
         let empty = ExecutionRouter.choices(file: nil, pythonAvailable: true)
-        XCTAssertEqual(empty.filter(\.available).map(\.backend), [.githubActions])
+        XCTAssertEqual(empty.filter(\.available).map(\.backend), [.githubActions, .codespaces])
         let python = URL(fileURLWithPath: "/project/main.py")
         XCTAssertFalse(ExecutionRouter.choices(file: python, pythonAvailable: false)[0].available)
         XCTAssertTrue(ExecutionRouter.choices(file: python, pythonAvailable: true)[0].available)

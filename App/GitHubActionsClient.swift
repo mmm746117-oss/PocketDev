@@ -14,8 +14,8 @@ final class GitHubActionsClient: NSObject, URLSessionTaskDelegate, @unchecked Se
         return try GitHubActionsProtocol.decode(type, from: response.data)
     }
 
-    func dispatch(workflow: Int, ref: String, repository: GitHubActionsProtocol.Repository, token: String) async throws -> Int? {
-        let request = try GitHubActionsProtocol.request(.dispatch(workflow: workflow, ref: ref), repository: repository, token: token)
+    func dispatch(workflow: Int, ref: String, inputs: [String: String] = [:], repository: GitHubActionsProtocol.Repository, token: String) async throws -> Int? {
+        let request = try GitHubActionsProtocol.request(.dispatch(workflow: workflow, ref: ref, inputs: inputs), repository: repository, token: token)
         let response = try await read(request, status: [200, 204], limit: 64 * 1024)
         if response.http.statusCode == 204 { return nil }
         let receipt = try GitHubActionsProtocol.decode(GitHubActionsProtocol.DispatchReceipt.self, from: response.data)
