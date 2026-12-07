@@ -3,6 +3,7 @@ import SwiftUI
 struct ExecutionBackendsView: View {
     @Environment(\.dismiss) private var dismiss
     let file: URL?
+    let projectTools: [ExecutionCapabilities.ProjectTool]
     let select: (ExecutionRouter.Backend) -> Void
     @State private var intent = ExecutionRouter.Intent.script
 
@@ -15,6 +16,13 @@ struct ExecutionBackendsView: View {
             List {
                 Picker("I want to", selection: $intent) {
                     ForEach(ExecutionRouter.Intent.allCases) { option in Text(option.rawValue).tag(option) }
+                }
+                if !projectTools.isEmpty {
+                    Section("Detected project tools") {
+                        Text(projectTools.map(\.rawValue).joined(separator: " · "))
+                        Text("Project builds use a configured workflow or remote development environment.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 let recommended = ExecutionRouter.recommendation(for: intent, choices: choices)
                 if let choice = choices.first(where: { $0.backend == recommended }) {

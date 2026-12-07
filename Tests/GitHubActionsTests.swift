@@ -102,5 +102,16 @@ final class GitHubActionsTests: XCTestCase {
         XCTAssertEqual(ExecutionRouter.recommendation(for: .workflow, choices: local), .githubActions)
         XCTAssertEqual(ExecutionRouter.recommendation(for: .environment, choices: noFile), .codespaces)
     }
+    func testCapabilitiesDistinguishADetectedProjectManifestFromRunnableSource() {
+        XCTAssertEqual(ExecutionCapabilities.projectTools(paths: [
+            "Cargo.toml", "go.mod", "modules/package.json", "Desktop.sln", "Docs.md",
+        ]), [.cargo, .go, .dotnet])
+        let rust = ExecutionCapabilities.forFile(URL(fileURLWithPath: "/project/main.rs"), pythonAvailable: true)
+        XCTAssertNil(rust.local)
+        XCTAssertEqual(rust.workerOperations, [.compile, .run])
+        let java = ExecutionCapabilities.forFile(URL(fileURLWithPath: "/project/Main.java"), pythonAvailable: true)
+        XCTAssertNil(java.local)
+        XCTAssertTrue(java.workerOperations.isEmpty)
+    }
 
 }

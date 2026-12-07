@@ -41,7 +41,11 @@ def reply(process, request_id):
     if isinstance(result, Exception):
         raise result
     if not isinstance(result.get("result"), dict) or "error" in result:
-        # Never print arbitrary remote/protocol error bodies.
+        # Prefer a fixed explanation for a known host limit and keep error bodies private.
+        error = result.get("error")
+        message = error.get("message", "") if isinstance(error, dict) else ""
+        if isinstance(message, str) and "bwrap: loopback: Failed to create NETLINK_ROUTE socket" in message:
+            raise RuntimeError("Codex thread creation blocked by this host's Bubblewrap namespace restrictions.")
         raise RuntimeError(f"App-server RPC {request_id} failed.")
     return result["result"]
 
@@ -51,7 +55,7 @@ def send(process, payload):
     process.stdin.flush()
 
 
-def probe(binary):
+def probe(binary, check_thread):
     start = monotonic()
     with tempfile.TemporaryDirectory(prefix="pocketdev-codex-probe-") as isolated:
         env = {key: os.environ[key] for key in ("PATH", "SystemRoot") if key in os.environ}
@@ -73,6 +77,16 @@ def probe(binary):
                         or not rows or not all(isinstance(row, dict) and isinstance(row.get("id"), str) for row in rows)):
                     raise RuntimeError("Unexpected protocol shape.")
                 print(f"initialize and model/list passed ({len(rows)} catalog entries, {monotonic() - start:.2f} s)")
+                if check_thread:
+                    send(process, {"id": 3, "method": "thread/start", "params": {
+                        "cwd": isolated, "approvalPolicy": "never", "sandbox": "read-only", "ephemeral": True,
+                    }})
+                    result = reply(process, 3)
+                    thread = result.get("thread")
+                    if not isinstance(thread, dict) or not isinstance(thread.get("id"), str):
+                        raise RuntimeError("App-server did not return a thread ID.")
+                    print("Ephemeral read-only thread/start passed.")
+
             finally:
                 process.kill()
                 process.wait(timeout=5)
@@ -81,5 +95,9 @@ def probe(binary):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="Path to a verified codex-app-server executable")
+    parser.add_argument("--check-thread", action="store_true", help="Also create an empty ephemeral read-only thread")
     args = parser.parse_args()
-    probe(args.binary.resolve(strict=True))
+    try:
+        probe(args.binary.resolve(strict=True), args.check_thread)
+    except (RuntimeError, OSError, ValueError) as failure:
+        parser.exit(1, f"{failure}\n")

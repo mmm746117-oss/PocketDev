@@ -265,7 +265,8 @@ struct WorkspaceView: View {
     private var workspaceProjectSheets: some View {
         workspaceEditorSheets
         .sheet(isPresented: $showExecutionBackends, onDismiss: openExecutionBackend) {
-            ExecutionBackendsView(file: loaded == selected && !preview ? loaded : nil) { nextExecutionBackend = $0 }
+            ExecutionBackendsView(file: loaded == selected && !preview ? loaded : nil,
+                                  projectTools: ExecutionCapabilities.projectTools(paths: orderedPaths)) { nextExecutionBackend = $0 }
         }
         .sheet(isPresented: $showGitHubActions) { GitHubActionsView(allowDispatch: trust == .trusted) }
         .sheet(isPresented: $showCodespaces) { GitHubCodespacesView() }

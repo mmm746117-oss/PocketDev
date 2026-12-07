@@ -70,3 +70,7 @@ At each major milestone apply the repository PocketDev UX evaluator, update UX_E
 ### Workspace overhaul integration
 
 Use the native workspace and command registry as the entry points for subsequent IDE work. Release the first overhaul batch with the Pro 6 job-log previews and Codespaces browser handoff. After native and device qualification, continue docked Problems/Tests/Build Logs, safe explorer operations, split restoration, completion/keyboard UX, and unified AI history. Keep roadmap evidence feature-specific in COMPLETION_MATRIX.md and use the consolidated device checklist.
+
+### Codex and runtime milestones
+
+Use SECURITY.md for current boundaries and open findings. Qualify the official embedded app-server library before considering a fork. In parallel, qualify supported host transport, secure session binding and an authenticated read-only turn. Use LANGUAGE_SUPPORT.md and EXECUTION_ARCHITECTURE.md to separate inspected manifests from executable toolchains. Gate sync, packages and editable remote sessions on boundary and conflict tests.

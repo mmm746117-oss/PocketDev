@@ -12,4 +12,4 @@ test -z "$(git status --porcelain --untracked-files=no)"
 export SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)"
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
 cd codex-rs
-cargo check --locked --target aarch64-apple-ios -p codex-app-server
+cargo check --locked --target aarch64-apple-ios -p codex-app-server --lib

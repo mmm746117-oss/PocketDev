@@ -34,15 +34,20 @@ enum ExecutionRouter {
     }
 
     static func choices(file: URL?, pythonAvailable: Bool) -> [Choice] {
-        let local = file.flatMap { LocalFileRun.Runtime.resolve($0, pythonAvailable: pythonAvailable) }
-        let remote = file.flatMap { RemoteRunProtocol.Language.detect($0.lastPathComponent) }
+        let support = ExecutionCapabilities.forFile(file, pythonAvailable: pythonAvailable)
+        let runtime = support.local == .python ? "Python" : "JavaScript"
+        let workerDescription: String
+        if let worker = support.worker {
+            workerDescription = "\(worker.title) · " + (support.workerOperations.contains(.compile) ? "Compile or run." : "Run.") +
+                " Review and authorize the source bundle before sending."
+        } else {
+            workerDescription = "This worker has no adapter for the selected file."
+        }
         return [
-            .init(backend: .local, available: local != nil, reason: local == nil
+            .init(backend: .local, available: support.local != nil, reason: support.local == nil
                   ? "Select a JavaScript file or a Python file with a bundled runtime."
-                  : "Runs the saved file on this device and opens Terminal."),
-            .init(backend: .remoteWorker, available: remote != nil, reason: remote == nil
-                  ? "Select a file supported by the remote worker."
-                  : "Review the source bundle and authorize sending it to your trusted server."),
+                  : "Runs the saved file with local \(runtime) and opens Terminal."),
+            .init(backend: .remoteWorker, available: support.worker != nil, reason: workerDescription),
             .init(backend: .githubActions, available: true, reason: "Inspect or dispatch a workflow from a GitHub repository. Uses the repository's remote files and Actions allowance."),
             .init(backend: .codespaces, available: true, reason: "List existing sessions for a repository and open one in your browser.")
         ]
