@@ -32,3 +32,11 @@ Put a UTF-8 `pocketdev.tasks.json` file at the project root. Open **Project Task
 ```
 
 Supported operations are `validate_json`, `run_javascript` for .js/.cjs, and `check_python` and `run_python` for .py where bundled CPython is available. Use up to 24 case-insensitively unique ASCII IDs and existing relative paths. The 16 KiB manifest and 64 KiB entry snapshots are read locally. Execution uses the bundled runtimes and displayed errors or output. Use trusted project code: imports can access additional workspace files, Python interruption is cooperative, and JavaScript has no hard timeout. This format excludes shell commands and custom arguments and can be checked into Git.
+
+## Execution backends and GitHub Actions
+
+Open **Execution backends** from project management or the command palette. PocketDev explains which routes support the selected file. Local JS/CJS and bundled Python run on the device. The trusted worker still requires source-bundle review and approval. The GitHub Actions route works on the repository's remote revision and never sends the editor buffer. Codespaces is listed as unavailable until a real session transport is implemented.
+
+Open **GitHub Actions**, enter `owner/repository`, and load workflows and recent runs. Public metadata can be browsed without a credential. Private access uses a session-only, repository-scoped token with Actions read permission. Dispatch and cancellation require Actions write. Dispatch supports a branch or tag and existing manual workflows with default or optional inputs. Review the destination and potential GitHub charges before dispatch. No automatic retries or paid fallback. [Workflow API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)
+
+Select a run for its commit SHA, status, jobs and artifacts. Open full logs in GitHub. Supported artifact export verifies the advertised SHA-256 and checks the ZIP signature and size before offering the system file exporter. Maximum archive 64 MiB. PocketDev does not extract or run the archive. Download redirects are restricted to HTTPS GitHub Actions or Azure Blob hosts and get a fresh request without the token. [Run API](https://docs.github.com/en/rest/actions/workflow-runs) · [Artifact API](https://docs.github.com/en/rest/actions/artifacts)

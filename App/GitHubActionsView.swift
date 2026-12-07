@@ -1,0 +1,278 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct GitHubActionsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var repositoryText = ""
+    @State private var token = ""
+    @State private var loadedRepository: GitHubActionsProtocol.Repository?
+    @State private var workflows: [GitHubActionsProtocol.Workflow] = []
+    @State private var runs: [GitHubActionsProtocol.Run] = []
+    @State private var workflowID: Int?
+    @State private var gitRef = ""
+    @State private var busy = false
+    @State private var confirmDispatch = false
+    @State private var status = ""
+    @State private var dispatchedRun: Int?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                connectionSection
+                if let repository = loadedRepository {
+                    dispatchSection(repository)
+                    recentRuns(repository)
+                }
+                if busy { ProgressView("Contacting GitHub…") }
+                if !status.isEmpty { Text(status).font(.caption).textSelection(.enabled) }
+            }
+            .navigationTitle("GitHub Actions")
+            .toolbar { Button("Done") { dismiss() }.disabled(busy) }
+        }
+        .interactiveDismissDisabled(busy)
+        .onChange(of: repositoryText) { _, _ in clearResults() }
+        .onChange(of: token) { _, _ in clearResults() }
+        .confirmationDialog("Dispatch GitHub workflow?", isPresented: $confirmDispatch, titleVisibility: .visible) {
+            Button("Dispatch workflow") { dispatch() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(dispatchDescription)
+        }
+    }
+
+    private var connectionSection: some View {
+        Section("Repository") {
+            TextField("owner/repository", text: $repositoryText)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+            SecureField("GitHub token (optional for public metadata)", text: $token)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("Load workflows and runs") { load() }
+            Text("Use a repository-scoped token with Actions read access to browse private runs. Dispatch and cancel require Actions write. The token stays in this session.")
+                .font(.caption)
+        }.disabled(busy)
+    }
+
+    private func dispatchSection(_ repository: GitHubActionsProtocol.Repository) -> some View {
+        Section("Dispatch") {
+            Picker("Workflow", selection: $workflowID) {
+                Text("Choose a workflow").tag(nil as Int?)
+                ForEach(workflows.filter { $0.state == "active" }) { workflow in
+                    Text(workflow.name).tag(Optional(workflow.id))
+                }
+            }
+            TextField("Branch or tag", text: $gitRef)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("Review dispatch") { confirmDispatch = true }
+                .disabled(workflowID == nil || token.isEmpty || !GitHubActionsProtocol.validRef(gitRef))
+            Text("Runs the workflow from GitHub. Only workflow_dispatch workflows with default or optional inputs are supported here.")
+                .font(.caption)
+            if let dispatchedRun, let link = repository.webRun(dispatchedRun) {
+                Link("Open dispatched run", destination: link)
+            }
+        }.disabled(busy)
+    }
+
+    private func recentRuns(_ repository: GitHubActionsProtocol.Repository) -> some View {
+        Section("Recent runs (up to 30)") {
+            if runs.isEmpty { Text("No recent runs returned.") }
+            ForEach(runs) { run in
+                NavigationLink {
+                    GitHubRunView(repository: repository, token: token, initial: run)
+                } label: {
+                    VStack(alignment: .leading) {
+                        Text((run.name ?? "Workflow") + " #\(run.runNumber)")
+                        Text([run.headBranch ?? "Unknown ref", run.conclusion ?? run.status,
+                              String(run.headSha.prefix(12))].joined(separator: " · "))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }.disabled(busy)
+    }
+
+    private var dispatchDescription: String {
+        let name = workflows.first { $0.id == workflowID }?.name ?? "Workflow"
+        return [name, loadedRepository?.name ?? "", gitRef,
+                "GitHub may use your Actions allowance or bill this workload. Local changes are never uploaded by dispatch."]
+            .joined(separator: "\n")
+    }
+
+    private func clearResults() {
+        loadedRepository = nil
+        workflows = []
+        runs = []
+        workflowID = nil
+        dispatchedRun = nil
+        status = ""
+    }
+
+    private func load() {
+        guard !busy else { return }
+        do {
+            let repository = try GitHubActionsProtocol.Repository(repositoryText.trimmingCharacters(in: .whitespacesAndNewlines))
+            let credential = token
+            busy = true
+            status = ""
+            Task { @MainActor in
+                defer { busy = false }
+                do {
+                    let api = GitHubActionsClient()
+                    let workflows = try await api.metadata(GitHubActionsProtocol.Workflows.self, operation: .workflows,
+                                                           repository: repository, token: credential)
+                    let runs = try await api.metadata(GitHubActionsProtocol.Runs.self, operation: .recentRuns,
+                                                     repository: repository, token: credential)
+                    self.workflows = workflows.workflows
+                    self.runs = runs.workflowRuns
+                    loadedRepository = repository
+                } catch {
+                    status = GitHubRunView.message(for: error)
+                }
+            }
+        } catch { status = GitHubRunView.message(for: error) }
+    }
+
+    private func dispatch() {
+        guard !busy, let repository = loadedRepository, let workflowID else { return }
+        let ref = gitRef, credential = token
+        busy = true
+        status = ""
+        dispatchedRun = nil
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                dispatchedRun = try await GitHubActionsClient().dispatch(workflow: workflowID, ref: ref,
+                                                                         repository: repository, token: credential)
+                status = "GitHub accepted dispatch. Reload to see the latest run status."
+            } catch {
+                status = GitHubRunView.message(for: error) + " Check recent runs before retrying."
+            }
+        }
+    }
+}
+
+struct GitHubRunView: View {
+    let repository: GitHubActionsProtocol.Repository
+    let token: String
+    let initial: GitHubActionsProtocol.Run
+    @State private var current: GitHubActionsProtocol.Run?
+    @State private var jobs: [GitHubActionsProtocol.Job] = []
+    @State private var artifacts: [GitHubActionsProtocol.Artifact] = []
+    @State private var status = ""
+    @State private var busy = false
+    @State private var confirmCancel = false
+    @State private var exporting = false
+    @State private var archive = GitHubArchiveDocument(data: Data())
+
+    private var run: GitHubActionsProtocol.Run { current ?? initial }
+
+    var body: some View {
+        List {
+            identity
+            jobSection
+            artifactSection
+            if busy { ProgressView("Contacting GitHub…") }
+            if !status.isEmpty { Text(status).font(.caption).textSelection(.enabled) }
+        }
+        .navigationTitle("Run #\(run.runNumber)")
+        .toolbar { Button("Refresh") { refresh() }.disabled(busy) }
+        .task { refresh() }
+        .confirmationDialog("Cancel this run on GitHub?", isPresented: $confirmCancel, titleVisibility: .visible) {
+            Button("Cancel GitHub run", role: .destructive) { cancel() }
+            Button("Keep running", role: .cancel) {}
+        } message: { Text(repository.name + " · #\(run.runNumber)") }
+        .fileExporter(isPresented: $exporting, document: archive, contentType: .zip,
+                      defaultFilename: "GitHub-run-\(run.runNumber)-artifact") { result in
+            archive = GitHubArchiveDocument(data: Data())
+            if case .failure = result { status = "The verified archive could not be saved." }
+        }
+    }
+
+    private var identity: some View {
+        Section("Run") {
+            LabeledContent("Repository", value: repository.name)
+            LabeledContent("Commit", value: run.headSha).textSelection(.enabled)
+            LabeledContent("Status", value: run.conclusion ?? run.status)
+            if let link = repository.webRun(run.id) { Link("Open full logs on GitHub", destination: link) }
+            if run.mayCancel && !token.isEmpty {
+                Button("Review cancellation", role: .destructive) { confirmCancel = true }.disabled(busy)
+            }
+        }
+    }
+
+    private var jobSection: some View {
+        Section("Jobs (up to 50)") {
+            ForEach(jobs) { job in
+                LabeledContent(job.name, value: job.conclusion ?? job.status)
+            }
+        }
+    }
+
+    private var artifactSection: some View {
+        Section("Artifacts (up to 50)") {
+            ForEach(artifacts) { artifact in
+                VStack(alignment: .leading) {
+                    Text(artifact.name)
+                    Text(artifact.expired ? "Expired" : ByteCountFormatter.string(fromByteCount: Int64(artifact.sizeInBytes), countStyle: .file))
+                        .font(.caption).foregroundStyle(.secondary)
+                    if artifact.mayExport {
+                        Button("Verify and export ZIP") { download(artifact) }.disabled(busy || exporting)
+                    } else if !artifact.expired {
+                        Text("Requires a GitHub digest and an archive of at most 64 MiB.").font(.caption)
+                    }
+                }
+            }
+        }
+    }
+
+    private func refresh() {
+        let id = run.id
+        perform {
+            let api = GitHubActionsClient()
+            current = try await api.metadata(GitHubActionsProtocol.Run.self, operation: .run(id), repository: repository, token: token)
+            let jobs = try await api.metadata(GitHubActionsProtocol.Jobs.self, operation: .jobs(id), repository: repository, token: token)
+            self.jobs = jobs.jobs
+            let artifacts = try await api.metadata(GitHubActionsProtocol.Artifacts.self, operation: .artifacts(id), repository: repository, token: token)
+            self.artifacts = artifacts.artifacts
+        }
+    }
+
+    private func cancel() {
+        let id = run.id
+        guard run.mayCancel else { return }
+        perform {
+            try await GitHubActionsClient().cancel(run: id, repository: repository, token: token)
+            status = "GitHub accepted cancellation. Refresh to check the final status."
+        }
+    }
+
+    private func download(_ artifact: GitHubActionsProtocol.Artifact) {
+        perform {
+            let data = try await GitHubActionsClient().export(artifact, repository: repository, token: token)
+            archive = GitHubArchiveDocument(data: data)
+            exporting = true
+        }
+    }
+
+    private func perform(_ action: @escaping @MainActor () async throws -> Void) {
+        guard !busy else { return }
+        busy = true
+        status = ""
+        Task { @MainActor in
+            defer { busy = false }
+            do { try await action() } catch { status = Self.message(for: error) }
+        }
+    }
+
+    static func message(for error: Error) -> String {
+        // Never surface a signed redirect URL, server body or credential in the UI.
+        (error as? GitHubActionsProtocol.Failure)?.errorDescription ?? "The GitHub request did not complete. Check connectivity and try again."
+    }
+}
+
+private struct GitHubArchiveDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.zip] }
+    var data: Data
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+}

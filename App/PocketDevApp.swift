@@ -101,6 +101,9 @@ struct WorkspaceView: View {
     @State private var showProjectTasks = false
     @State private var completionRequest:AgentCompletionRequest?
     @State private var showRemote = false
+    @State private var showExecutionBackends = false
+    @State private var nextExecutionBackend: ExecutionRouter.Backend?
+    @State private var showGitHubActions = false
     @State private var compactColumn = NavigationSplitViewColumn.sidebar
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var cursorOffset = 0
@@ -147,6 +150,7 @@ struct WorkspaceView: View {
                 Menu {
                     Button("Switch project",systemImage:"folder"){showProjects=true}
                     Button("Import file",systemImage:"square.and.arrow.down"){showImport=true}
+                    Button("Execution backends", systemImage: "point.3.connected.trianglepath.dotted") { showExecutionBackends = true }
                     Button("Project Tasks", systemImage: "checklist") { if save() { showProjectTasks = true } }
                     Button("Project Trash", systemImage: "trash") { openTrash() }
                 } label:{Image(systemName:"folder.badge.gearshape").accessibilityLabel("Project management")}
@@ -228,18 +232,22 @@ struct WorkspaceView: View {
             Button("Go"){if let line=Int(lineInput),let offset=EditorFind.lineOffset(source,line:line){preview=false;editorJump=EditorJump(line:line,offset:offset)}else{error="Line does not exist."}}
             Button("Cancel",role:.cancel){}
         }
+        .sheet(isPresented: $showExecutionBackends, onDismiss: openExecutionBackend) {
+            ExecutionBackendsView(file: loaded == selected && !preview ? loaded : nil) { nextExecutionBackend = $0 }
+        }
+        .sheet(isPresented: $showGitHubActions) { GitHubActionsView() }
         .sheet(isPresented: $showProjectTasks) {
             WorkspaceTasksView(root: root, save: save, refresh: refresh, openManifest: openFile)
         }
         .sheet(isPresented: $showTrash) {
             if let trashStorage {
                 WorkspaceTrashView(storage: trashStorage, restore: { entry in
-                    try mutateTrash {
+                    try mutateWorkspace {
                         try WorkspaceTrash.restore(entry, root: root, storage: trashStorage)
                         refresh()
                     }
                 }, purge: { entry in
-                    try mutateTrash { try WorkspaceTrash.purge(entry, storage: trashStorage) }
+                    try mutateWorkspace { try WorkspaceTrash.purge(entry, storage: trashStorage) }
                 })
             }
         }
@@ -326,7 +334,7 @@ struct WorkspaceView: View {
             AgentTaskView(root:root,paths:files.map{relativeName($0)},beforeRun:{save()},afterRun:{refresh();indexRevision=UUID()},applyRepairPlan:applyProjectAgent)
         }
         .sheet(isPresented:$showProjectAgent){
-            ProjectAgentView(root:root,paths:files.map{relativeName($0)},apply:applyProjectAgent)
+            ProjectAgentView(root: root, paths: files.map { relativeName($0) }, apply: applyProjectAgent, applyFileOperation: applyAgentFileOperation)
         }
         .sheet(isPresented:$showAgent) {
             if let loaded {
@@ -569,6 +577,24 @@ struct WorkspaceView: View {
         .keyboardShortcut(.return, modifiers: .command)
     }
 
+    private func openExecutionBackend() {
+        guard let backend = nextExecutionBackend else { return }
+        nextExecutionBackend = nil
+        switch backend {
+        case .local:
+            if let file = runnableFile { requestFileRun(file) }
+        case .remoteWorker:
+            if let loaded, loaded == selected, !preview,
+               RemoteRunProtocol.Language.detect(relativeName(loaded)) != nil {
+                showRemote = true
+            }
+        case .githubActions:
+            showGitHubActions = true
+        case .codespaces:
+            break
+        }
+    }
+
     private func requestFileRun(_ file: URL) {
         guard file == runnableFile else { return }
         requestedRun = LocalFileRun(file: file)
@@ -715,6 +741,8 @@ struct WorkspaceView: View {
             .init("Switch project","folder"){showProjects=true},
             .init("Import file from Files","square.and.arrow.down"){showImport=true},
             .init("Project Trash", "trash"){openTrash()},
+            .init("Execution backends", "point.3.connected.trianglepath.dotted"){showExecutionBackends=true},
+            .init("GitHub Actions", "hammer"){showGitHubActions=true},
             .init("Project Tasks", "checklist"){if save(){showProjectTasks=true}},
             .init("Search workspace","magnifyingglass"){if save(){showSearch=true}},
             .init("Replace in workspace","arrow.left.arrow.right"){if save(){showWorkspaceReplace=true}},
@@ -825,12 +853,7 @@ struct WorkspaceView: View {
             } else {
                 new = try WorkspaceFiles.renameEntry(root: root, path: entry.path, newName: relocationPath, directory: entry.directory)
             }
-            func remap(_ url: URL) -> URL {
-                WorkspaceFiles.relocatedURL(url, from: old, to: new, directory: entry.directory)
-            }
-            tabs = tabs.map(remap)
-            splitFile = splitFile.map(remap)
-            selected = selected.map(remap)
+            remapOpenFiles(from: old, to: new, directory: entry.directory)
             refresh()
         } catch { self.error = error.localizedDescription }
     }
@@ -842,12 +865,39 @@ struct WorkspaceView: View {
             let storage = try WorkspaceTrash.location(project: projectName)
             try WorkspaceTrash.move(root: root, storage: storage, path: item.path, directory: item.directory)
             let file=root.appendingPathComponent(item.path)
-            tabs.removeAll{$0==file}
-            if splitFile==file{clearSplit()}
-            if selected==file{selected=tabs.last}
+            closeRemovedFile(file)
             refresh()
         }catch{self.error=error.localizedDescription}
     }
+    private func applyAgentFileOperation(_ action: AgentFileOperation.Action, _ snapshot: AgentContext.Snapshot) throws {
+        try mutateWorkspace {
+            let original = root.appendingPathComponent(snapshot.path)
+            if let target = try AgentFileOperation.apply(action, snapshot: snapshot, root: root, trashStorage: {
+                try WorkspaceTrash.location(project: projectName)
+            }) {
+                remapOpenFiles(from: original, to: target, directory: false)
+            } else {
+                closeRemovedFile(original)
+            }
+            refresh()
+        }
+    }
+
+    private func remapOpenFiles(from original: URL, to destination: URL, directory: Bool) {
+        func remap(_ url: URL) -> URL {
+            WorkspaceFiles.relocatedURL(url, from: original, to: destination, directory: directory)
+        }
+        tabs = tabs.map(remap)
+        splitFile = splitFile.map(remap)
+        selected = selected.map(remap)
+    }
+
+    private func closeRemovedFile(_ file: URL) {
+        tabs.removeAll { $0 == file }
+        if splitFile == file { clearSplit() }
+        if selected == file { selected = tabs.last }
+    }
+
     private func openTrash() {
         do {
             trashStorage = try WorkspaceTrash.location(project: projectName)
@@ -856,7 +906,7 @@ struct WorkspaceView: View {
             self.error = error.localizedDescription
         }
     }
-    private func mutateTrash(_ operation: () throws -> Void) throws {
+    private func mutateWorkspace(_ operation: () throws -> Void) throws {
         guard save() else {
             throw ProjectLibrary.Failure(message: "Save both editors before changing the workspace.")
         }

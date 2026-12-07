@@ -89,11 +89,20 @@ enum WorkspaceTaskFile {
     }
 
     static func review(_ task: Definition, catalog: Catalog, root: URL) throws -> Reviewed {
+        guard let review = try review([task], catalog: catalog, root: root).first else { throw Failure.invalid }
+        return review
+    }
+
+    static func review(_ tasks: [Definition], catalog: Catalog, root: URL) throws -> [Reviewed] {
         let manifest = try load(root: root)
-        guard Data(manifest.source.utf8) == Data(catalog.source.utf8),
-              manifest.tasks.contains(task) else { throw Failure.stale }
-        let source = try AgentContext.read(root: root, path: task.step.path).text
-        return Reviewed(definition: task, manifest: manifest.source, source: source)
+        guard Data(manifest.source.utf8) == Data(catalog.source.utf8) else { throw Failure.stale }
+        guard !tasks.isEmpty, tasks.count <= manifest.tasks.count,
+              Set(tasks.map(\.id)).count == tasks.count,
+              tasks.allSatisfy({ manifest.tasks.contains($0) }) else { throw Failure.invalid }
+        return try tasks.map { task in
+            let source = try AgentContext.read(root: root, path: task.step.path).text
+            return Reviewed(definition: task, manifest: manifest.source, source: source)
+        }
     }
 
     static func verify(_ review: Reviewed, root: URL) throws {

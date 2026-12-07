@@ -1,0 +1,33 @@
+import Foundation
+
+enum ExecutionRouter {
+    enum Backend: String, Identifiable {
+        case local = "Local runtime"
+        case remoteWorker = "Trusted remote worker"
+        case githubActions = "GitHub Actions"
+        case codespaces = "GitHub Codespaces"
+        var id: Self { self }
+    }
+
+    struct Choice: Identifiable {
+        let backend: Backend
+        let available: Bool
+        let reason: String
+        var id: Backend { backend }
+    }
+
+    static func choices(file: URL?, pythonAvailable: Bool) -> [Choice] {
+        let local = file.flatMap { LocalFileRun.Runtime.resolve($0, pythonAvailable: pythonAvailable) }
+        let remote = file.flatMap { RemoteRunProtocol.Language.detect($0.lastPathComponent) }
+        return [
+            .init(backend: .local, available: local != nil, reason: local == nil
+                  ? "Select a JavaScript file or a Python file with a bundled runtime."
+                  : "Runs the saved file on this device and opens Terminal."),
+            .init(backend: .remoteWorker, available: remote != nil, reason: remote == nil
+                  ? "Select a file supported by the remote worker."
+                  : "Review the source bundle and authorize sending it to your trusted server."),
+            .init(backend: .githubActions, available: true, reason: "Inspect or dispatch a workflow from a GitHub repository. Uses the repository's remote files and Actions allowance."),
+            .init(backend: .codespaces, available: false, reason: "Persistent Codespaces sessions are not available in this build.")
+        ]
+    }
+}

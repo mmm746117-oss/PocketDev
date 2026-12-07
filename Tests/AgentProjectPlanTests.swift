@@ -2,6 +2,29 @@ import XCTest
 @testable import PocketDev
 
 final class AgentProjectPlanTests:XCTestCase {
+    func testReviewedMoveAndTrashProtectChangedContents() throws {
+        let container = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let root = container.appendingPathComponent("project", isDirectory: true)
+        let trash = container.appendingPathComponent("trash", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: container) }
+        let file = root.appendingPathComponent("a.py")
+        try Data("before".utf8).write(to: file)
+        let snapshot = try AgentContext.read(root: root, path: "a.py")
+        try Data("newer".utf8).write(to: file)
+        XCTAssertThrowsError(try AgentFileOperation.apply(.trash, snapshot: snapshot, root: root, trashStorage: { trash }))
+        XCTAssertEqual(try Data(contentsOf: file), Data("newer".utf8))
+        try Data("before".utf8).write(to: file)
+        XCTAssertThrowsError(try AgentFileOperation.apply(.move(to: "../escape.py"), snapshot: snapshot, root: root, trashStorage: { trash }))
+        let moved = try AgentFileOperation.apply(.move(to: "b.py"), snapshot: snapshot, root: root, trashStorage: { trash })
+        XCTAssertEqual(moved?.lastPathComponent, "b.py")
+        let reviewed = try AgentContext.read(root: root, path: "b.py")
+        XCTAssertNil(try AgentFileOperation.apply(.trash, snapshot: reviewed, root: root, trashStorage: { trash }))
+        let entry = try XCTUnwrap(try WorkspaceTrash.list(storage: trash).entries.first)
+        try WorkspaceTrash.restore(entry, root: root, storage: trash)
+        XCTAssertEqual(try AgentContext.read(root: root, path: "b.py"), reviewed)
+    }
+
     func testCreateAndRollback()throws {
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)

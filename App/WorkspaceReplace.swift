@@ -56,6 +56,13 @@ enum WorkspaceReplace {
         }
         return data
     }
+    static func relativePath(of entry: URL, in canonicalRoot: URL) -> String? {
+        let prefix = canonicalRoot.path + "/"
+        let canonicalPath = entry.resolvingSymlinksInPath().standardizedFileURL.path
+        guard canonicalPath.hasPrefix(prefix) else { return nil }
+        return String(canonicalPath.dropFirst(prefix.count))
+    }
+
     static func prepare(root: URL, query: String, options: EditorFind.Options, replacement: String) throws -> Plan {
         _=try EditorFind.search("",query:query,options:options)
         guard replacement.utf8.count<=16384,!replacement.contains("\0") else{throw Failure(message:"Invalid replacement.")}
@@ -70,8 +77,10 @@ enum WorkspaceReplace {
             visited+=1
             if visited>10000 || ProcessInfo.processInfo.systemUptime-start>5 {limited=true;break}
             let v=try url.resourceValues(forKeys:keys)
-            let path=String(url.path.dropFirst(base.path.count+1))
-            guard url.path.hasPrefix(base.path+"/"),valid(path),v.isSymbolicLink != true else{iterator.skipDescendants();skipped+=1;continue}
+            guard v.isSymbolicLink != true,
+                  let path = relativePath(of: url, in: base), valid(path) else {
+                iterator.skipDescendants(); skipped += 1; continue
+            }
             guard v.isRegularFile==true else{continue}
             guard let data=try read(try file(root:base,path:path)),!data.contains(0),let source=String(data:data,encoding:.utf8),Data(source.utf8)==data else{skipped+=1;continue}
             bytes+=data.count

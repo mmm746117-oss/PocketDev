@@ -36,6 +36,25 @@ final class WorkspaceTaskFileTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), catalog.source)
     }
 
+    func testReviewBatchRefusesDuplicateOrUnavailableEntries() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manifest = #"{"version":1,"tasks":[{"id":"a","name":"A","kind":"validate_json","path":"a.json"},{"id":"b","name":"B","kind":"validate_json","path":"b.json"}]}"#
+        try Data(manifest.utf8).write(to: root.appendingPathComponent(WorkspaceTaskFile.path))
+        let a = root.appendingPathComponent("a.json"), b = root.appendingPathComponent("b.json")
+        try Data("true".utf8).write(to: a)
+        let catalog = try WorkspaceTaskFile.load(root: root)
+        XCTAssertThrowsError(try WorkspaceTaskFile.review(catalog.tasks, catalog: catalog, root: root))
+        XCTAssertThrowsError(try WorkspaceTaskFile.review([catalog.tasks[0], catalog.tasks[0]], catalog: catalog, root: root))
+        try Data("false".utf8).write(to: b)
+        let reviewed = try WorkspaceTaskFile.review(catalog.tasks, catalog: catalog, root: root)
+        XCTAssertEqual(reviewed.map { $0.definition.id }, ["a", "b"])
+        XCTAssertEqual(reviewed.map(\.source), ["true", "false"])
+        try Data("null".utf8).write(to: b)
+        XCTAssertThrowsError(try WorkspaceTaskFile.verify(reviewed[1], root: root))
+    }
+
     func testSavedReviewRejectsManifestAndDiskChanges() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

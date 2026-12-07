@@ -9,12 +9,20 @@ struct WorkspaceTasksView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var catalog: WorkspaceTaskFile.Catalog?
     @State private var missingManifest = false
-    @State private var reviewed: WorkspaceTaskFile.Reviewed?
+    @State private var reviewed: [WorkspaceTaskFile.Reviewed] = []
     @State private var confirmation = false
     @State private var running = false
     @State private var preparing = false
     @State private var pythonActive = false
-    @State private var result: AgentTasks.Outcome?
+    @State private var results: [TaskResult] = []
+    @State private var stopAfterTask = false
+    @State private var problemsOnly = false
+
+    private struct TaskResult: Identifiable {
+        let id: String
+        let name: String
+        let outcome: AgentTasks.Outcome
+    }
     @State private var status = ""
     @State private var revision = UUID()
 
@@ -31,9 +39,9 @@ struct WorkspaceTasksView: View {
         }
         .interactiveDismissDisabled(running || preparing)
         .task(id: revision) { await loadCatalog() }
-        .confirmationDialog("Run reviewed task?", isPresented: $confirmation, titleVisibility: .visible) {
-            Button("Run task") { run() }
-            Button("Cancel", role: .cancel) { reviewed = nil }
+        .confirmationDialog("Run reviewed tasks?", isPresented: $confirmation, titleVisibility: .visible) {
+            Button(reviewed.count == 1 ? "Run task" : "Run tasks") { run() }
+            Button("Cancel", role: .cancel) { reviewed = [] }
         } message: {
             Text(confirmationMessage)
         }
@@ -47,7 +55,10 @@ struct WorkspaceTasksView: View {
             #if NATIVE_PYTHON
             if pythonActive { Button("Request Python interrupt", role: .cancel) { PDRequestPythonStop() } }
             #endif
-            if let result { resultSection(result) }
+            if running && !stopAfterTask {
+                Button("Stop after current task", role: .cancel) { stopAfterTask = true }
+            }
+            if !results.isEmpty { resultSection }
             if !status.isEmpty { Text(status).font(.caption).textSelection(.enabled) }
         }
     }
@@ -73,16 +84,21 @@ struct WorkspaceTasksView: View {
     }
 
     private func taskSection(_ catalog: WorkspaceTaskFile.Catalog) -> some View {
-        Section("Tasks") {
+        let available = catalog.tasks.filter(isAvailable)
+        return Section("Tasks") {
+            if available.count > 1 {
+                Button("Run all available tasks (\(available.count))") { review(available, catalog: catalog) }
+                    .disabled(running || preparing)
+            }
             if catalog.tasks.isEmpty { Text("The task file has no entries.") }
             ForEach(catalog.tasks) { item in taskRow(item, catalog: catalog) }
         }
     }
 
     private func taskRow(_ item: WorkspaceTaskFile.Definition, catalog: WorkspaceTaskFile.Catalog) -> some View {
-        let supported = AgentTasks.supports(item.step.kind, path: item.step.path, pythonAvailable: WorkspaceTaskRunner.pythonAvailable)
+        let supported = isAvailable(item)
         return Button {
-            review(item, catalog: catalog)
+            review([item], catalog: catalog)
         } label: {
             VStack(alignment: .leading) {
                 Text(item.name)
@@ -93,22 +109,32 @@ struct WorkspaceTasksView: View {
         }.disabled(!supported || running || preparing)
     }
 
-    private func resultSection(_ result: AgentTasks.Outcome) -> some View {
-        let boundedOutput = String(decoding: result.output.utf8.prefix(16_384), as: UTF8.self)
-        return Section(result.passed ? "Passed" : "Failed") {
-            Text(result.step.path).font(.headline)
-            Text(boundedOutput).font(.caption.monospaced()).textSelection(.enabled)
+    private func isAvailable(_ task: WorkspaceTaskFile.Definition) -> Bool {
+        AgentTasks.supports(task.step.kind, path: task.step.path, pythonAvailable: WorkspaceTaskRunner.pythonAvailable)
+    }
+
+    private var resultSection: some View {
+        let failed = results.filter { !$0.outcome.passed }
+        return Section("Task results") {
+            Text("\(results.count - failed.count) passed · \(failed.count) failed").font(.headline)
+            Toggle("Show failures only", isOn: $problemsOnly)
+            ForEach(problemsOnly ? failed : results) { item in
+                DisclosureGroup((item.outcome.passed ? "Pass: " : "Fail: ") + item.name) {
+                    Text(item.outcome.step.path).font(.caption.monospaced())
+                    Text(item.outcome.output).font(.caption.monospaced()).textSelection(.enabled)
+                }
+            }
         }
     }
 
     private var confirmationMessage: String {
-        guard let definition = reviewed?.definition else { return "" }
-        let step = definition.step
-        var text = [definition.name, step.path, description(step.kind)].joined(separator: "\n")
-        if step.kind == .runPython || step.kind == .runJavaScript {
-            text += "\nRun trusted code only. The runtime may access other project files and execution may not be immediately interruptible."
+        let lines = reviewed.map { item in
+            item.definition.name + " — " + item.definition.step.path
         }
-        return text
+        let warning = reviewed.contains {
+            $0.definition.step.kind == .runPython || $0.definition.step.kind == .runJavaScript
+        }
+        return lines.joined(separator: "\n") + (warning ? "\nRun trusted code only. A script can access other project files." : "")
     }
 
     @MainActor
@@ -129,7 +155,7 @@ struct WorkspaceTasksView: View {
         }
     }
 
-    private func review(_ task: WorkspaceTaskFile.Definition, catalog: WorkspaceTaskFile.Catalog) {
+    private func review(_ tasks: [WorkspaceTaskFile.Definition], catalog: WorkspaceTaskFile.Catalog) {
         guard !running, !preparing, save() else { return }
         let base = root
         preparing = true
@@ -138,7 +164,7 @@ struct WorkspaceTasksView: View {
             defer { preparing = false }
             do {
                 reviewed = try await Task.detached(priority: .utility) {
-                    try WorkspaceTaskFile.review(task, catalog: catalog, root: base)
+                    try WorkspaceTaskFile.review(tasks, catalog: catalog, root: base)
                 }.value
                 confirmation = true
             } catch { status = error.localizedDescription }
@@ -146,18 +172,31 @@ struct WorkspaceTasksView: View {
     }
 
     private func run() {
-        guard let reviewed, !running, !preparing, save() else { return }
-        self.reviewed = nil
+        guard !reviewed.isEmpty, !running, !preparing, save() else { return }
+        let batch = reviewed
+        reviewed = []
         let base = root
         running = true
+        stopAfterTask = false
         status = ""
-        result = nil
+        results = []
         Task { @MainActor in
             defer { running = false; refresh() }
             do {
-                try await Task.detached(priority: .utility) { try WorkspaceTaskFile.verify(reviewed, root: base) }.value
-                result = try await WorkspaceTaskRunner.run(reviewed.definition.step, source: reviewed.source, root: base) {
-                    pythonActive = $0
+                try await Task.detached(priority: .utility) {
+                    for item in batch { try WorkspaceTaskFile.verify(item, root: base) }
+                }.value
+                for item in batch {
+                    if stopAfterTask { status = "Stopped before " + item.definition.name; break }
+                    try await Task.detached(priority: .utility) {
+                        try WorkspaceTaskFile.verify(item, root: base)
+                    }.value
+                    let result = try await WorkspaceTaskRunner.run(item.definition.step, source: item.source, root: base) {
+                        pythonActive = $0
+                    }
+                    let bounded = String(decoding: result.output.utf8.prefix(16_384), as: UTF8.self)
+                    results.append(TaskResult(id: item.definition.id, name: item.definition.name,
+                                              outcome: .init(step: result.step, passed: result.passed, output: bounded)))
                 }
             } catch { status = error.localizedDescription }
         }

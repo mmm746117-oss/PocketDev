@@ -4,6 +4,7 @@ struct ProjectAgentView:View {
     let root:URL
     let paths:[String]
     let apply:(AgentProjectPlan.Plan,[AgentContext.Snapshot],[String],Set<String>) async throws->Void
+    let applyFileOperation: (AgentFileOperation.Action, AgentContext.Snapshot) throws -> Void
     @Environment(\.dismiss) private var dismiss
     @AppStorage("chatProvider") private var provider=AgentProtocol.Provider.compatible
     @AppStorage("chatEndpoint") private var endpoint=AgentProtocol.Provider.compatible.defaultEndpoint
@@ -44,7 +45,7 @@ struct ProjectAgentView:View {
                 }.disabled(busy || applying)
                 Section("Authorized files"){
                     Button("Review existing files (\(files.count))"){showFiles=true}
-                    ForEach(files){Text($0.path).font(.caption.monospaced())}
+                    reviewedFileRows
                     Text("New files — one exact relative path per line. Parent folders must already exist.").font(.caption)
                     TextEditor(text:$newPaths).font(.body.monospaced()).frame(minHeight:75)
                     Text("Up to eight total targets; six existing and six new maximum. Existing attachments may be modified only after review. No automatic file upload or execution.").font(.caption)
@@ -93,6 +94,18 @@ struct ProjectAgentView:View {
             .onDisappear{task?.cancel();key=""}
         }
     }
+    private var reviewedFileRows: some View {
+        ForEach(files) { snapshot in
+            NavigationLink {
+                AgentFileOperationView(snapshot: snapshot, apply: applyFileOperation) { dismiss() }
+            } label: {
+                Label(snapshot.path, systemImage: "doc")
+                    .font(.caption.monospaced())
+            }
+            .accessibilityHint("Review, move, or recoverably remove this local file")
+        }
+    }
+
     private func invalidate(){task?.cancel();authorized=false;plan=nil;selected=[]}
     private func run(){
         guard authorized,!busy,!applying else{return}

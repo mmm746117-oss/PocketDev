@@ -389,7 +389,7 @@ enum DiagnosticSuite {
             try Data("cat CAT scatter".utf8).write(to:folder.appendingPathComponent("a.py"))
             try Data("cat".utf8).write(to:folder.appendingPathComponent("b.py"))
             let plan=try WorkspaceReplace.prepare(root:folder,query:"cat",options:.init(wholeWord:true),replacement:"dog")
-            try require(!plan.limited && plan.changes.count==2,"Replacement plan mismatch")
+            try require(!plan.limited && plan.changes.count==2, "Replacement plan mismatch (changes \(plan.changes.count), scanned \(plan.scanned), skipped \(plan.skipped), limited \(plan.limited))")
             try WorkspaceReplace.apply(root:folder,plan:plan,selected:["a.py"])
             let actual=try String(contentsOf:folder.appendingPathComponent("a.py"),encoding:.utf8)
             let other=try String(contentsOf:folder.appendingPathComponent("b.py"),encoding:.utf8)

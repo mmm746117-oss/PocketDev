@@ -26,6 +26,22 @@ final class WorkspaceReplaceTests:XCTestCase {
         XCTAssertEqual(try String(contentsOf:a,encoding:.utf8),"dog dog scatter")
         XCTAssertEqual(try String(contentsOf:b,encoding:.utf8),"cat")
     }
+    func testCanonicalEntryPathAcrossAncestorAliases() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = directory.appendingPathComponent("Project")
+        let alias = directory.appendingPathComponent("Alias")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: root)
+        let file = root.appendingPathComponent("main.py")
+        try Data("cat".utf8).write(to: file)
+        let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL
+        XCTAssertEqual(WorkspaceReplace.relativePath(of: alias.appendingPathComponent("main.py"), in: canonicalRoot), "main.py")
+        XCTAssertNil(WorkspaceReplace.relativePath(of: directory.appendingPathComponent("Project-other/main.py"), in: canonicalRoot))
+        let plan = try WorkspaceReplace.prepare(root: alias, query: "cat", options: .init(), replacement: "dog")
+        XCTAssertEqual(plan.changes.map(\.path), ["main.py"])
+    }
+
     func testSessionIsolationAndMissingPaths(){
         var saved=EditorSession.store("[]",project:"One",tabs:["a.py","b.py","a.py"],active:"a.py")
         saved=EditorSession.store(saved,project:"Two",tabs:["other.py"],active:"other.py")
