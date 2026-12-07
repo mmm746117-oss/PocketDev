@@ -9,6 +9,23 @@ enum ExecutionRouter {
         var id: Self { self }
     }
 
+    enum Intent: String, CaseIterable, Identifiable {
+        case script = "Run a file"
+        case workflow = "Build or test on GitHub"
+        case environment = "Open a remote workspace"
+        var id: Self { self }
+    }
+
+    static func recommendation(for intent: Intent, choices: [Choice]) -> Backend? {
+        let preferences: [Backend]
+        switch intent {
+        case .script: preferences = [.local, .remoteWorker]
+        case .workflow: preferences = [.githubActions]
+        case .environment: preferences = [.codespaces]
+        }
+        return preferences.first { backend in choices.contains { $0.backend == backend && $0.available } }
+    }
+
     struct Choice: Identifiable {
         let backend: Backend
         let available: Bool

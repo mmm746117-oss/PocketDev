@@ -29,3 +29,5 @@ Use disposable projects. Compare Build #53 with the next candidate on iPad Air 5
 5. Run the unified diagnostics and export the redacted report. Recheck Build #52 workspace replacement failure, native Git/Python/shell, online GitHub build review and retrieval only in a disposable authorized repository. Record app revision, install method, OS and device.
 
 For the follow-up revision, hide and reopen a Terminal that is waiting for Python input and check that input, output and history remain usable. Switch projects with a two-file split, reopen, and verify orientation and both caret positions. Duplicate a binary file and compare bytes, then enter an existing destination and verify the original destination is preserved.
+
+Verify the execution chooser's recommendations for a supported local file, GitHub workflow and remote workspace. Confirm each route keeps existing review and cost disclosures. Stage a single file in a nested repository and verify its path in Git status. In Diagnostics, confirm the workspace layout and duplicate protection groups complete.

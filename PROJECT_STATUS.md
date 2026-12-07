@@ -437,3 +437,7 @@ Baseline 74 portable tests passed. Candidate 79 portable tests passed with no fa
 ### Subsequent workspace checkpoint
 
 Restore the secondary editor and its orientation per project, preserve the open Terminal session while its dock is hidden, and add conflict-safe single-file duplication from the Explorer. Cache the sorted Explorer hierarchy per scan. Portable regression suite passed all 81 cases, including restoration and binary copy, path traversal and symlink destination cases. The Explorer benchmark and device qualification limits are recorded in UX_EVALUATION.md. This checkpoint is queued for the next integrated native batch.
+
+### Execution chooser and Source Control
+
+The execution chooser now recommends a compatible destination for a local script, GitHub build or remote workspace. It still requires a user selection and preserves existing source, execution and cost review. Corrected selected-file staging for nested Git repositories. Local staging and commits are visible before the remote controls, which remain available. Added in-app diagnostic fixtures for split/panel persistence, fuzzy discovery and no-overwrite duplication. Portable regression suite passed 82 cases. Native UI and authorized Git/GitHub operation still need qualification.

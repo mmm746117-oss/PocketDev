@@ -90,4 +90,17 @@ final class GitHubActionsTests: XCTestCase {
         XCTAssertFalse(ExecutionRouter.choices(file: python, pythonAvailable: false)[0].available)
         XCTAssertTrue(ExecutionRouter.choices(file: python, pythonAvailable: true)[0].available)
     }
+    func testRoutingRequiresMatchingIntentAndAvailableRuntime() {
+        let js = URL(fileURLWithPath: "/work/main.js")
+        let rust = URL(fileURLWithPath: "/work/main.rs")
+        let local = ExecutionRouter.choices(file: js, pythonAvailable: false)
+        let worker = ExecutionRouter.choices(file: rust, pythonAvailable: false)
+        let noFile = ExecutionRouter.choices(file: nil, pythonAvailable: false)
+        XCTAssertEqual(ExecutionRouter.recommendation(for: .script, choices: local), .local)
+        XCTAssertEqual(ExecutionRouter.recommendation(for: .script, choices: worker), .remoteWorker)
+        XCTAssertNil(ExecutionRouter.recommendation(for: .script, choices: noFile))
+        XCTAssertEqual(ExecutionRouter.recommendation(for: .workflow, choices: local), .githubActions)
+        XCTAssertEqual(ExecutionRouter.recommendation(for: .environment, choices: noFile), .codespaces)
+    }
+
 }

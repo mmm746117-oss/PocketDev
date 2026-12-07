@@ -38,6 +38,7 @@ struct SourceControlView: View {
     @State private var branchName = ""
     @State private var output = "Initialize a repository or refresh status."
     @State private var busy = false
+    @State private var showRemote = false
     @State private var confirmStageAll = false
     @State private var confirmSwitch = false
     @State private var confirmPush = false
@@ -57,25 +58,11 @@ struct SourceControlView: View {
                     Button("Unstage all changes") { run(.unstageAll) }.disabled(busy)
                     Button("Stage all changes") { confirmStageAll = true }.disabled(busy)
                     Button("Refresh status") { run(.status) }.disabled(busy)
-                    if let selectedPath {
-                        Button("Stage " + selectedPath) { run(.stage(selectedPath)) }.disabled(busy)
+                    if let path = activeSelectedPath {
+                        Button("Stage " + path) { run(.stage(path)) }.disabled(busy)
                     } else {
-                        Text("Select a workspace file to stage it.").foregroundStyle(.secondary)
+                        Text("Open a file in the active repository to stage it.").foregroundStyle(.secondary)
                     }
-                }
-                Section("Remote Git") {
-                    TextField("HTTPS repository URL", text: $remoteURL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    TextField("Git username (optional for public repositories)", text: $remoteUsername).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    SecureField("Access token (session only)", text: $remoteToken).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button("Clear credentials") { remoteToken = ""; remoteUsername = "" }.disabled(busy)
-                    Button("Show origin") { run(.origin) }.disabled(busy)
-                    Button("Add origin (new only)") { run(.addOrigin(remoteURL)) }.disabled(busy || remoteURL.isEmpty)
-                    Button("Check connection") { run(.remoteProbe(remoteURL)) }.disabled(busy || remoteURL.isEmpty)
-                    TextField("New clone folder", text: $cloneFolder).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button("Clone into workspace") { run(.clone(remoteURL, cloneFolder, remoteUsername, remoteToken)) }.disabled(busy || remoteURL.isEmpty || cloneFolder.isEmpty)
-                    Button("Fetch origin") { run(.fetch(remoteUsername, remoteToken, remoteURL)) }.disabled(busy)
-                    Button("Pull (fast-forward only)") { run(.pull(remoteUsername, remoteToken, remoteURL)) }.disabled(busy)
-                    Button("Push current branch") { confirmPush = true }.disabled(busy)
                 }
                 Section("Changes") {
                     Button("Unstaged diff") { run(.diff(false)) }.disabled(busy)
@@ -93,6 +80,9 @@ struct SourceControlView: View {
                     TextField("Commit message", text: $message, axis: .vertical)
                     Button("Commit") { run(.commit(name: author, email: email, message: message)) }
                         .disabled(busy || [author, email, message].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+                }
+                Section {
+                    DisclosureGroup("Remote Git · network", isExpanded: $showRemote) { remoteControls }
                 }
                 Section("Result") {
                     if busy { ProgressView("Working…") }
@@ -113,6 +103,23 @@ struct SourceControlView: View {
             .confirmationDialog("Switch branch? A clean working tree is required.", isPresented: $confirmSwitch) {
                 Button("Switch") { run(.switchBranch(branchName)) }
             }
+        }
+    }
+
+    private var remoteControls: some View {
+        Group {
+            TextField("HTTPS repository URL", text: $remoteURL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            TextField("Git username (optional for public repositories)", text: $remoteUsername).textInputAutocapitalization(.never).autocorrectionDisabled()
+            SecureField("Access token (session only)", text: $remoteToken).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("Clear credentials") { remoteToken = ""; remoteUsername = "" }.disabled(busy)
+            Button("Show origin") { run(.origin) }.disabled(busy)
+            Button("Add origin (new only)") { run(.addOrigin(remoteURL)) }.disabled(busy || remoteURL.isEmpty)
+            Button("Check connection") { run(.remoteProbe(remoteURL)) }.disabled(busy || remoteURL.isEmpty)
+            TextField("New clone folder", text: $cloneFolder).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("Clone into workspace") { run(.clone(remoteURL, cloneFolder, remoteUsername, remoteToken)) }.disabled(busy || remoteURL.isEmpty || cloneFolder.isEmpty)
+            Button("Fetch origin") { run(.fetch(remoteUsername, remoteToken, remoteURL)) }.disabled(busy)
+            Button("Pull (fast-forward only)") { run(.pull(remoteUsername, remoteToken, remoteURL)) }.disabled(busy)
+            Button("Push current branch") { confirmPush = true }.disabled(busy)
         }
     }
 

@@ -367,6 +367,32 @@ enum DiagnosticSuite {
             try require((try ProjectLibrary.names(documents:docs)).count==2,"Project enumeration failure")
             return "Separate project roots and no-overwrite import verified; default workspace retained."
         })
+        results.append(await check("Workspace layout and command discovery") {
+            let layout = WorkspaceLayout(mode: .focus, explorerWidth: 10, assistantWidth: 500)
+            let state = EditorSession.store("", project: "fixture", tabs: ["a.swift"], active: "a.swift",
+                                            layout: layout, split: "b.swift", splitVertical: true,
+                                            positions: ["b.swift": .init(cursor: 4, scrollY: 90)])
+            let reopened = EditorSession.restore(state, project: "fixture", available: ["a.swift", "b.swift"])
+            try require(reopened.layout?.explorerWidth == 180 && reopened.layout?.assistantWidth == 460 &&
+                        reopened.split == "b.swift" && reopened.splitVertical == true &&
+                        reopened.positions?["b.swift"]?.scrollY == 90, "Layout or second editor restore failed")
+            try require(WorkspaceFuzzyQuery("ga").score(primary: "GitHub Actions") == 400 &&
+                        WorkspaceFuzzyQuery("a.sw").rankPaths(["README.md", "src/a.swift"]) == ["src/a.swift"],
+                        "Command discovery or Quick Open ranking failed")
+            return "Project session, panel bounds and fuzzy discovery fixtures passed."
+        })
+        results.append(await check("Explorer duplicate protects existing files") {
+            let file = try WorkspaceFiles.create(root: root, path: "copy-fixture/source.bin")
+            let bytes = Data([0, 255, 10])
+            try bytes.write(to: file)
+            let duplicate = try WorkspaceFiles.copyFile(root: root, path: "copy-fixture/source.bin", destination: "copy-fixture/duplicate.bin")
+            let blocked = (try? WorkspaceFiles.copyFile(root: root, path: "copy-fixture/source.bin", destination: "copy-fixture/DUPLICATE.bin")) == nil
+            let copyBytes = try Data(contentsOf: duplicate)
+            let sourceBytes = try Data(contentsOf: file)
+            try require(blocked && copyBytes == bytes && sourceBytes == bytes,
+                        "Duplicate bytes or destination collision protection failed")
+            return "Binary source preserved and occupied destination rejected."
+        })
         results.append(await check("Editor find, replace and UTF-16 navigation") {
             let source="😀 cat CAT scatter\r\ncat\n"
             let options=EditorFind.Options(wholeWord:true)
