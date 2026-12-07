@@ -28,6 +28,17 @@ final class WorkspaceExperienceTests: XCTestCase {
         XCTAssertNil(EditorSession.restore(updated, project: "one", available: ["a"]).positions)
     }
 
+    func testRestoresSplitOnlyWhenBothEditorsAreAvailable() {
+        let saved = EditorSession.store("", project: "one", tabs: ["a"], active: "a", split: "b",
+                                        splitVertical: true, positions: ["b": .init(cursor: 9)])
+        let restored = EditorSession.restore(saved, project: "one", available: ["a", "b"])
+        XCTAssertEqual(restored.split, "b")
+        XCTAssertEqual(restored.splitVertical, true)
+        XCTAssertEqual(restored.positions?["b"]?.cursor, 9)
+        XCTAssertNil(EditorSession.restore(saved, project: "one", available: ["a"]).split)
+        XCTAssertNil(EditorSession.restore(saved, project: "one", available: ["b"]).positions)
+    }
+
     func testCursorRestoreClampsStaleOffsetsAndUnicodeBoundaries() {
         XCTAssertEqual(WorkspaceReadingPosition(cursor: 99).cursorRange(in: "hello").location, 5)
         XCTAssertEqual(WorkspaceReadingPosition(cursor: 2).cursorRange(in: "a😀b").location, 1)

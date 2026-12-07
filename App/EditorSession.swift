@@ -5,6 +5,8 @@ enum EditorSession {
         let tabs:[String]
         let active:String?
         var layout: WorkspaceLayout? = nil
+        var split: String? = nil
+        var splitVertical: Bool? = nil
         var positions: [String: WorkspaceReadingPosition]? = nil
     }
     private struct Record: Codable { let project:String; let state:State }
@@ -17,9 +19,10 @@ enum EditorSession {
         var seen=Set<String>()
         let tabs=Array((saved?.tabs ?? []).filter{available.contains($0) && seen.insert($0).inserted}.prefix(32))
         let active=saved?.active.flatMap{tabs.contains($0) ? $0:nil}
-        let positions = cleanPositions(saved?.positions ?? [:], tabs: tabs)
+        let split = saved?.split.flatMap { available.contains($0) && $0 != active && active != nil ? $0 : nil }
+        let positions = cleanPositions(saved?.positions ?? [:], tabs: tabs + [split].compactMap { $0 })
         return .init(tabs: tabs, active: active, layout: saved?.layout?.sanitized,
-                     positions: positions.isEmpty ? nil : positions)
+                     split: split, splitVertical: saved?.splitVertical, positions: positions.isEmpty ? nil : positions)
     }
     private static func cleanPositions(_ positions: [String: WorkspaceReadingPosition], tabs: [String]) -> [String: WorkspaceReadingPosition] {
         var result: [String: WorkspaceReadingPosition] = [:]
@@ -30,14 +33,17 @@ enum EditorSession {
     }
 
     static func store(_ data:String,project:String,tabs:[String],active:String?,
-                      layout: WorkspaceLayout? = nil, positions: [String: WorkspaceReadingPosition] = [:])->String {
+                      layout: WorkspaceLayout? = nil, split: String? = nil, splitVertical: Bool? = nil,
+                      positions: [String: WorkspaceReadingPosition] = [:])->String {
         guard project.utf8.count<=80 else{return data}
         var seen=Set<String>()
         let paths=Array(tabs.filter{!$0.isEmpty && $0.utf8.count<=2048 && seen.insert($0).inserted}.prefix(32))
         var records=decode(data).filter{$0.project != project}
-        let positions = cleanPositions(positions, tabs: paths)
-        let state = State(tabs: paths, active: active.flatMap { paths.contains($0) ? $0 : nil },
-                          layout: layout?.sanitized, positions: positions.isEmpty ? nil : positions)
+        let active = active.flatMap { paths.contains($0) ? $0 : nil }
+        let split = split.flatMap { !$0.isEmpty && $0.utf8.count <= 2048 && $0 != active && active != nil ? $0 : nil }
+        let positions = cleanPositions(positions, tabs: paths + [split].compactMap { $0 })
+        let state = State(tabs: paths, active: active, layout: layout?.sanitized, split: split,
+                          splitVertical: splitVertical, positions: positions.isEmpty ? nil : positions)
         records.append(.init(project: project, state: state))
         records=Array(records.suffix(16))
         while !records.isEmpty {

@@ -433,3 +433,7 @@ Main now adds an explicit native plain-text job log preview for completed jobs u
 Replaced the whole-workspace terminal inset with an editor-column dock. Added adjustable Explorer, Assistant and Terminal geometry; compact AI navigation; a command registry, activity shortcuts, fuzzy command/file discovery, project layout and primary editor reading-position restoration. Ask/Edit now offers a direct reviewed Project Agent entry. Existing runtimes and editors remain the execution surfaces. Current terminal tools menu opens existing task, diagnostics and build views. Docked Problems/Tests/Build Logs tabs and split restoration are still pending.
 
 Baseline 74 portable tests passed. Candidate 79 portable tests passed with no failures. Workspace interaction, VoiceOver, LiveContainer, iPhone and timing gates remain pending. See UX_EVALUATION.md and RELEASE_CHECKLIST.md for the paired qualification protocol.
+
+### Subsequent workspace checkpoint
+
+Restore the secondary editor and its orientation per project, preserve the open Terminal session while its dock is hidden, and add conflict-safe single-file duplication from the Explorer. Cache the sorted Explorer hierarchy per scan. Portable regression suite passed all 81 cases, including restoration and binary copy, path traversal and symlink destination cases. The Explorer benchmark and device qualification limits are recorded in UX_EVALUATION.md. This checkpoint is queued for the next integrated native batch.

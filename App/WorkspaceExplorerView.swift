@@ -1,19 +1,26 @@
 import UIKit
 import SwiftUI
 
+enum WorkspaceEntryAction: String {
+    case rename = "Rename"
+    case move = "Move"
+    case copy = "Duplicate"
+}
+
 struct WorkspaceExplorerView:View {
     let entries:[WorkspaceFiles.Entry]
+    let tree: WorkspaceFiles.ExplorerTree
     let selectedPath:String?
     let limited:Bool
     let select:(String)->Void
     let create:(String,Bool)->Void
-    let relocate: (WorkspaceFiles.Entry, Bool) -> Void
+    let relocate: (WorkspaceFiles.Entry, WorkspaceEntryAction) -> Void
     let remove:(WorkspaceFiles.Entry)->Void
     @State private var expanded:Set<String>=[]
     @State private var filter=""
     private var rows:[WorkspaceFiles.Entry] {
         if filter.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
-            return WorkspaceFiles.visibleEntries(entries,expanded:expanded)
+            return tree.visibleEntries(expanded: expanded)
         }
         return Array(entries.filter{!$0.directory && $0.path.localizedCaseInsensitiveContains(filter)}.prefix(500))
     }
@@ -22,9 +29,12 @@ struct WorkspaceExplorerView:View {
             HStack {
                 Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
                 TextField("Filter files",text:$filter).autocorrectionDisabled().textInputAutocapitalization(.never)
-                if !filter.isEmpty { Button { filter="" } label:{Image(systemName:"xmark.circle.fill")} }
+                if !filter.isEmpty {
+                    Button { filter = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .accessibilityLabel("Clear file filter")
+                }
                 Menu {
-                    Button("Expand all folders"){ expanded=Set(entries.filter(\.directory).map(\.path)) }
+                    Button("Expand all folders"){ expanded = tree.folders }
                     Button("Collapse all folders"){ expanded=[] }
                     Button("New file"){create("",false)}
                     Button("New folder"){create("",true)}
@@ -33,7 +43,12 @@ struct WorkspaceExplorerView:View {
             Divider()
             List {
                 if limited { Text("Explorer limited to 20,000 entries / 64 levels.").font(.caption).foregroundStyle(.secondary) }
-                ForEach(rows) { item in
+                let visible = rows
+                if visible.isEmpty {
+                    ContentUnavailableView(filter.isEmpty ? "No project files" : "No matching files",
+                                           systemImage: filter.isEmpty ? "folder" : "magnifyingglass")
+                }
+                ForEach(visible) { item in
                     Button {
                         if item.directory {
                             if expanded.contains(item.path){expanded.remove(item.path)}else{expanded.insert(item.path)}
@@ -54,8 +69,11 @@ struct WorkspaceExplorerView:View {
                             Button("New file here",systemImage:"doc.badge.plus"){expanded.insert(item.path);create(item.path,false)}
                             Button("New folder here",systemImage:"folder.badge.plus"){expanded.insert(item.path);create(item.path,true)}
                         }
-                        Button("Rename", systemImage: "pencil") { relocate(item, false) }
-                        Button("Move…", systemImage: "folder") { relocate(item, true) }
+                        Button("Rename", systemImage: "pencil") { relocate(item, .rename) }
+                        Button("Move…", systemImage: "folder") { relocate(item, .move) }
+                        if !item.directory {
+                            Button("Duplicate…", systemImage: "plus.square.on.square") { relocate(item, .copy) }
+                        }
                         Button("Copy relative path",systemImage:"doc.on.doc"){UIPasteboard.general.string=item.path}
                         Button(item.directory ? "Move empty folder to Trash":"Move file to Trash",systemImage:"trash",role:.destructive){remove(item)}
                     }

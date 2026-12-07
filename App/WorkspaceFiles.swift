@@ -34,29 +34,43 @@ enum WorkspaceFiles {
         }
         return Listing(entries:entries,files:files.sorted{$0.path<$1.path},limited:limited)
     }
-    /// Flatten only expanded directories, folder-first; filter is a separate quick-open surface.
-    static func visibleEntries(_ entries:[Entry],expanded:Set<String>)->[Entry] {
-        var children:[String:[Entry]]=[:]
-        for entry in entries {
-            let parent=entry.path.split(separator:"/").dropLast().joined(separator:"/")
-            children[parent,default:[]].append(entry)
-        }
-        for key in Array(children.keys) {
-            children[key]?.sort {
-                if $0.directory != $1.directory { return $0.directory }
-                let order=$0.name.localizedStandardCompare($1.name)
-                return order == .orderedSame ? $0.path<$1.path : order == .orderedAscending
+    struct ExplorerTree: Sendable {
+        private let children: [String: [Entry]]
+        let folders: Set<String>
+
+        init(_ entries: [Entry] = []) {
+            var grouped: [String: [Entry]] = [:]
+            var directories = Set<String>()
+            for entry in entries {
+                let parent = entry.path.split(separator: "/").dropLast().joined(separator: "/")
+                grouped[parent, default: []].append(entry)
+                if entry.directory { directories.insert(entry.path) }
             }
-        }
-        var result:[Entry]=[]
-        func visit(_ parent:String) {
-            for item in children[parent] ?? [] {
-                result.append(item)
-                if item.directory && expanded.contains(item.path) { visit(item.path) }
+            children = grouped.mapValues { siblings in
+                siblings.sorted {
+                    if $0.directory != $1.directory { return $0.directory }
+                    let order = $0.name.localizedStandardCompare($1.name)
+                    return order == .orderedSame ? $0.path < $1.path : order == .orderedAscending
+                }
             }
+            folders = directories
         }
-        visit("")
-        return result
+
+        func visibleEntries(expanded: Set<String>) -> [Entry] {
+            var result: [Entry] = []
+            func visit(_ parent: String) {
+                for item in children[parent] ?? [] {
+                    result.append(item)
+                    if item.directory && expanded.contains(item.path) { visit(item.path) }
+                }
+            }
+            visit("")
+            return result
+        }
+    }
+
+    static func visibleEntries(_ entries: [Entry], expanded: Set<String>) -> [Entry] {
+        ExplorerTree(entries).visibleEntries(expanded: expanded)
     }
     static func components(_ path:String)throws->[String] {
         let parts=path.split(separator:"/",omittingEmptySubsequences:false).map(String.init)
@@ -99,21 +113,43 @@ enum WorkspaceFiles {
 
     static func moveEntry(root: URL, path: String, destination: String, directory: Bool) throws -> URL {
         let item = try existing(root: root, path: path, directory: directory)
-        let parts = try components(destination)
-        let base = root.resolvingSymlinksInPath().standardizedFileURL
-        let parent = parts.count == 1 ? base : try existing(root: base, path: parts.dropLast().joined(separator: "/"), directory: true)
-        let parentPath = parent.resolvingSymlinksInPath().standardizedFileURL.path
+        let target = try vacantDestination(root: root, path: destination, directory: directory)
+        let parentPath = target.deletingLastPathComponent().path
         guard !directory || (parentPath != item.path && !parentPath.hasPrefix(item.path + "/")) else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
+        try FileManager.default.moveItem(at: item, to: target)
+        return target
+    }
+
+    private static func vacantDestination(root: URL, path: String, directory: Bool) throws -> URL {
+        let parts = try components(path)
+        let base = root.resolvingSymlinksInPath().standardizedFileURL
+        let parent = parts.count == 1 ? base : try existing(root: base, path: parts.dropLast().joined(separator: "/"), directory: true)
         let name = parts[parts.count - 1]
         let siblings = try FileManager.default.contentsOfDirectory(atPath: parent.path)
         guard !siblings.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else {
             throw CocoaError(.fileWriteFileExists)
         }
-        let target = parent.appendingPathComponent(name, isDirectory: directory)
-        try FileManager.default.moveItem(at: item, to: target)
-        return target
+        return parent.appendingPathComponent(name, isDirectory: directory)
+    }
+
+    static func copyFile(root: URL, path: String, destination: String) throws -> URL {
+        let source = try existing(root: root, path: path, directory: false)
+        let target = try vacantDestination(root: root, path: destination, directory: false)
+        let staging = target.deletingLastPathComponent().appendingPathComponent(".pocketdev-copy-" + UUID().uuidString)
+        let manager = FileManager.default
+        defer { try? manager.removeItem(at: staging) }
+        try manager.copyItem(at: source, to: staging)
+        let checkedTarget = try vacantDestination(root: root, path: destination, directory: false)
+        try manager.moveItem(at: staging, to: checkedTarget)
+        return checkedTarget
+    }
+
+    static func suggestedCopyPath(_ path: String) -> String {
+        let original = path as NSString
+        let ext = original.pathExtension
+        return ext.isEmpty ? path + " copy" : original.deletingPathExtension + " copy." + ext
     }
 
     static func relocatedURL(_ file: URL, from original: URL, to destination: URL, directory: Bool) -> URL {

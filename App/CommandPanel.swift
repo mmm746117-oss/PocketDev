@@ -40,7 +40,10 @@ struct CommandPanel: View {
     @Binding var requestedRun: LocalFileRun?
     let beforeRun: () -> Bool
     let afterRun: () -> Void
-    init(root: URL, selectedScript: URL? = nil, requestedRun: Binding<LocalFileRun?> = .constant(nil), beforeRun: @escaping () -> Bool, afterRun: @escaping () -> Void) {
+    let presented: Bool
+    let onInputFocus: (Bool) -> Void
+    init(root: URL, selectedScript: URL? = nil, requestedRun: Binding<LocalFileRun?> = .constant(nil), beforeRun: @escaping () -> Bool, afterRun: @escaping () -> Void,
+         presented: Bool = true, onInputFocus: @escaping (Bool) -> Void = { _ in }) {
         _engine = State(initialValue: CommandSession(root: root))
         _javascript = State(initialValue: JavaScriptRuntime(root: root))
         #if NATIVE_SHELL
@@ -51,6 +54,8 @@ struct CommandPanel: View {
         _requestedRun = requestedRun
         self.beforeRun = beforeRun
         self.afterRun = afterRun
+        self.presented = presented
+        self.onInputFocus = onInputFocus
     }
     var body: some View {
         VStack(alignment: .leading) {
@@ -147,6 +152,8 @@ struct CommandPanel: View {
                 #endif
             }
         }.padding(8).frame(maxHeight: .infinity)
+        .onChange(of: presented) { _, visible in if !visible { commandFocused = false } }
+        .onChange(of: commandFocused) { _, focused in onInputFocus(focused) }
         .onChange(of: requestedRun, initial: true) { _, request in
             guard let request else { return }
             requestedRun = nil

@@ -52,10 +52,12 @@ struct WorkspaceView: View {
     @State private var splitSource=""
     @State private var splitOriginal=""
     @State private var splitCursor=0
+    @State private var splitJump: EditorJump?
     @State private var primaryAction:EditorAction?
     @State private var secondaryAction:EditorAction?
     @AppStorage("editorKeyStrip") private var showKeyStrip=true
-    @AppStorage("splitVertical") private var splitVertical=false
+    @AppStorage("splitVertical") private var legacySplitVertical = false
+    @State private var splitVertical = false
     @State private var showPalette=false
     @State private var pendingPaletteAction:CommandPaletteView.Action?
     @State private var showImport=false
@@ -64,6 +66,7 @@ struct WorkspaceView: View {
     @State private var files: [URL] = []
     @State private var pathsByName: [String: URL] = [:]
     @State private var orderedPaths: [String] = []
+    @State private var explorerTree = WorkspaceFiles.ExplorerTree()
     @State private var explorerEntries:[WorkspaceFiles.Entry]=[]
     @State private var explorerLimited=false
     @State private var tabs:[URL]=[]
@@ -82,8 +85,9 @@ struct WorkspaceView: View {
     @State private var createFolderMode=false
     @State private var relocationEntry: WorkspaceFiles.Entry?
     @State private var relocationPath = ""
-    @State private var movingEntry = false
+    @State private var entryAction: WorkspaceEntryAction = .rename
     @State private var showRelocation = false
+    @State private var copyingEntry = false
     @State private var deleteEntry:WorkspaceFiles.Entry?
     @State private var showDelete=false
     @State private var showTrash = false
@@ -94,6 +98,8 @@ struct WorkspaceView: View {
     @State private var error: String?
     @State private var preview = false
     @State private var showCommands = false
+    @State private var terminalInitialized = false
+    @State private var terminalInputFocused = false
     @State private var requestedRun: LocalFileRun?
     @State private var commandDragStart:CGFloat?
     @State private var showDiagnostics = false
@@ -212,7 +218,7 @@ struct WorkspaceView: View {
                 })
             }
         }
-        .sheet(isPresented:$showSplitPicker){QuickOpenView(paths:files.filter{$0 != selected && $0.pathExtension.lowercased() != "wasm"}.map{relativeName($0)},open:openSplitPath)}
+        .sheet(isPresented:$showSplitPicker){QuickOpenView(paths:orderedPaths.filter{pathsByName[$0] != selected && ($0 as NSString).pathExtension.lowercased() != "wasm"},open:{openSplitPath($0)})}
         .sheet(isPresented:$showFind){
             if let file=findFile {
                 EditorFindView(snapshot:findSnapshot,path:relativeName(file),jump:{hit in
@@ -254,9 +260,10 @@ struct WorkspaceView: View {
         .fileImporter(isPresented:$showImport,allowedContentTypes:[.item]){result in
             do{try importFile(result.get())}catch{self.error=error.localizedDescription}
         }
-        .overlay(alignment:.top){if importingFile{ProgressView("Importing file…").padding(10).background(.regularMaterial,in:RoundedRectangle(cornerRadius:8))}}
+        .overlay(alignment:.top){if importingFile || copyingEntry{ProgressView(copyingEntry ? "Duplicating file…" : "Importing file…").padding(10).background(.regularMaterial,in:RoundedRectangle(cornerRadius:8))}}
         .onChange(of: showCommands) { _, visible in
-            if !visible { requestedRun = nil }
+            if visible { terminalInitialized = true }
+            else { requestedRun = nil }
             persistSession()
         }
         .alert(createFolderMode ? "New folder":"New file", isPresented: $showCreate) {
@@ -266,14 +273,14 @@ struct WorkspaceView: View {
             Button("Create") { create() }
             Button("Cancel", role: .cancel) {}
         }
-        .alert(movingEntry ? "Move item" : "Rename item", isPresented: $showRelocation) {
-            TextField(movingEntry ? "New relative path" : "New name", text: $relocationPath)
+        .alert(entryAction.rawValue + " item", isPresented: $showRelocation) {
+            TextField(entryAction == .rename ? "New name" : "New relative path", text: $relocationPath)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            Button(movingEntry ? "Move" : "Rename") { relocateSelected() }
+            Button(entryAction.rawValue) { relocateSelected() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            if movingEntry { Text("Enter the destination path within this project, including the item name. The destination folder must already exist.") }
+            if entryAction != .rename { Text("Enter the destination path within this project, including the item name. The destination folder must already exist.") }
         }
         .confirmationDialog("Move \(deleteEntry?.path ?? "item") to Trash?",isPresented:$showDelete,titleVisibility:.visible){
             Button("Move to Trash",role:.destructive){deleteSelected()}
@@ -328,7 +335,7 @@ struct WorkspaceView: View {
         .sheet(isPresented:$showAgent) {
             if let loaded {
                 let snapshot = source
-                CodingAgentView(path:relativeName(loaded),source:snapshot,root:root,availablePaths:files.map { relativeName($0) },apply: { replacement in
+                CodingAgentView(path:relativeName(loaded),source:snapshot,root:root,availablePaths:orderedPaths,apply: { replacement in
                     guard self.loaded == loaded, selected == loaded,
                           (try? AgentProtocol.validateEdit(expected:snapshot,current:source,replacement:replacement)) != nil else { return false }
                     source = replacement
@@ -395,10 +402,11 @@ struct WorkspaceView: View {
             guard scenePhase == .active else { return }
             let base = root
             let scan = Task.detached(priority: .utility) {
-                return try WorkspaceFiles.explorer(root: base)
+                let listing = try WorkspaceFiles.explorer(root: base)
+                return (listing, WorkspaceFiles.ExplorerTree(listing.entries))
             }
             do {
-                let listing = try await withTaskCancellationHandler {
+                let (listing, tree) = try await withTaskCancellationHandler {
                     try await scan.value
                 } onCancel: { scan.cancel() }
                 try Task.checkCancellation()
@@ -410,6 +418,7 @@ struct WorkspaceView: View {
                 pathsByName = Dictionary(pathPairs, uniquingKeysWith: { first, _ in first })
                 orderedPaths = pathPairs.map(\.0)
                 files = listing.files
+                explorerTree = tree
                 explorerEntries=listing.entries;explorerLimited=listing.limited
                 workspaceReady = true
                 if !sessionRestored {
@@ -417,10 +426,12 @@ struct WorkspaceView: View {
                     let state = EditorSession.restore(sessionJSON, project: projectName, available: Set(paths.keys))
                     restoreLayout(state.layout)
                     viewports.positions = state.positions ?? [:]
+                    splitVertical = state.splitVertical ?? legacySplitVertical
                     sessionRestored = true
                     if selected == nil && tabs.isEmpty && !listing.limited {
                         tabs = state.tabs.compactMap { paths[$0] }
                         selected = state.active.flatMap { paths[$0] }
+                        if let split = state.split { openSplitPath(split, reportFailure: false) }
                     }
                 }
                 indexRevision = UUID()
@@ -474,6 +485,8 @@ struct WorkspaceView: View {
         }
         .onChange(of: layout.mode) { _, _ in persistSession() }
         .onChange(of: showChat) { _, _ in persistSession() }
+        .onChange(of: splitFile) { _, _ in persistSession() }
+        .onChange(of: splitVertical) { _, _ in persistSession() }
 
         .onChange(of: columnVisibility) { _, visibility in
             if horizontalSizeClass != .compact && layout.mode != .focus {
@@ -493,7 +506,7 @@ struct WorkspaceView: View {
     private var explorerColumn: some View {
         HStack(spacing: 0) {
             if horizontalSizeClass != .compact { WorkspaceActivityBar(actions: activityActions) }
-            WorkspaceExplorerView(entries: explorerEntries, selectedPath: selected.map { relativeName($0) },
+            WorkspaceExplorerView(entries: explorerEntries, tree: explorerTree, selectedPath: selected.map { relativeName($0) },
                                   limited: explorerLimited, select: openPath, create: prepareCreate,
                                   relocate: prepareRelocation, remove: { item in deleteEntry = item; showDelete = true })
             if horizontalSizeClass != .compact {
@@ -514,7 +527,7 @@ struct WorkspaceView: View {
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     editorPane.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if showCommands { terminalDock(availableHeight: geometry.size.height) }
+                    if terminalInitialized || showCommands { terminalDock(availableHeight: geometry.size.height) }
                 }
                 if showChat, let width = assistantWidth(for: geometry.size.width) {
                     assistantPane(width: width)
@@ -556,7 +569,8 @@ struct WorkspaceView: View {
         let height = WorkspaceLayout.terminalHeight(preferred: layout.terminalHeight,
                                                     editorColumnHeight: Double(availableHeight),
                                                     compact: horizontalSizeClass == .compact)
-        let visible = terminalVisible && height >= 100
+        let visible = terminalVisible && (height >= 100 || terminalInputFocused)
+        let dockHeight = min(max(0, availableHeight), CGFloat(max(height, 100)))
         return VStack(spacing: 0) {
             WorkspaceDivider(axis: .vertical, title: "Resize terminal", onDrag: { translation in
                 if commandDragStart == nil { commandDragStart = CGFloat(layout.terminalHeight) }
@@ -572,9 +586,10 @@ struct WorkspaceView: View {
             })
             terminalToolbar
             CommandPanel(root: root, selectedScript: loaded == selected ? selected : nil, requestedRun: $requestedRun,
-                         beforeRun: { save() }, afterRun: { refresh() })
+                         beforeRun: { save() }, afterRun: { refresh() }, presented: visible,
+                         onInputFocus: { terminalInputFocused = $0 })
         }
-        .frame(height: CGFloat(max(height, 100)))
+        .frame(height: dockHeight)
         .background(.bar)
         .frame(height: visible ? nil : 0)
         .clipped()
@@ -594,7 +609,7 @@ struct WorkspaceView: View {
                 Label("Development tools", systemImage: "rectangle.bottomthird.inset.filled").labelStyle(.iconOnly)
             }
             Button { showCommands = false } label: {
-                Label("Close terminal", systemImage: "xmark").labelStyle(.iconOnly)
+                Label("Hide terminal", systemImage: "xmark").labelStyle(.iconOnly)
             }
         }.padding(.horizontal, 10).padding(.vertical, 4)
     }
@@ -848,24 +863,32 @@ struct WorkspaceView: View {
                     Button{_=saveSplit()}label:{Image(systemName:"square.and.arrow.down").accessibilityLabel("Save second file")}
                     Button{if saveSplit(){clearSplit()}}label:{Image(systemName:"xmark").accessibilityLabel("Close second editor")}
                 }.padding(8).background(.bar)
-                if advancedEditor {CodeEditor(text:$splitSource,language:.detect(file),indexDatabase:indexDatabase,relativePath:relativeName(file),onCursor:{splitCursor=$0},action:secondaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide,fontSize:editorFontSize,syntaxPalette:editorSyntaxPalette,keywordHex:editorKeywordHex,stringHex:editorStringHex,commentHex:editorCommentHex,indentWidth:editorIndentWidth,pairBrackets:pairBrackets).id(file)}
-                else {BasicCodeEditor(text:$splitSource,smartIndent:smartIndent,pairBrackets:pairBrackets,language:.detect(file),indexDatabase:indexDatabase,relativePath:relativeName(file),onCursor:{splitCursor=$0},action:secondaryAction,fontSize:editorFontSize).id(file)}
+                if advancedEditor {CodeEditor(text:$splitSource,language:.detect(file),jump:splitJump,indexDatabase:indexDatabase,relativePath:relativeName(file),onCursor:{splitCursor=$0; captureViewport(file, cursor: $0, secondary: true)},onScroll:{captureViewport(file, cursor: splitCursor, scroll: $0, secondary: true)},action:secondaryAction,wrap:editorWrap,lineNumbers:editorLineNumbers,pageGuide:editorPageGuide,fontSize:editorFontSize,syntaxPalette:editorSyntaxPalette,keywordHex:editorKeywordHex,stringHex:editorStringHex,commentHex:editorCommentHex,indentWidth:editorIndentWidth,pairBrackets:pairBrackets).id(file)}
+                else {BasicCodeEditor(text:$splitSource,jump:splitJump,smartIndent:smartIndent,pairBrackets:pairBrackets,language:.detect(file),indexDatabase:indexDatabase,relativePath:relativeName(file),onCursor:{splitCursor=$0; captureViewport(file, cursor: $0, secondary: true)},onScroll:{captureViewport(file, cursor: splitCursor, scroll: $0, secondary: true)},action:secondaryAction,fontSize:editorFontSize).id(file)}
                 if showKeyStrip {EditorKeyStrip(perform:{secondaryAction=EditorAction(kind:$0)},canComment:EditorLineEdit.commentPrefix(EditorSyntax.detect(relativeName(file)).rawValue) != nil)}
                 let position=EditorFind.position(splitSource,offset:splitCursor)
                 Text("Ln \(position.line), Col \(position.column)").font(.caption2).foregroundStyle(.secondary)
             }
         }
     }
-    private func openSplitPath(_ path:String){
-        guard let file=files.first(where:{relativeName($0)==path}),file != selected,file.pathExtension.lowercased() != "wasm",saveSplit() else{return}
+    private func openSplitPath(_ path: String, reportFailure: Bool = true) {
+        guard let file = pathsByName[path], file != splitFile,file != selected,file.pathExtension.lowercased() != "wasm",saveSplit() else{return}
         do{
             guard try WorkspaceFiles.safeFile(root:root,file:file),(try file.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? Int.max)<=2_000_000 else{throw EditorFind.Failure.limit}
             let text=try String(contentsOf:file,encoding:.utf8)
             guard !text.contains("\0") else{throw EditorFind.Failure.limit}
-            splitSource=text;splitOriginal=text;splitFile=file;splitCursor=0;secondaryAction=nil
-        }catch{self.error=error.localizedDescription}
+            splitSource = text
+            splitOriginal = text
+            let position = viewports.positions[path]
+            splitCursor = position?.cursorRange(in: text).location ?? 0
+            splitJump = position.map { EditorJump(line: 1, readingPosition: $0) }
+            secondaryAction = nil
+            splitFile = file
+        } catch {
+            if reportFailure { self.error = error.localizedDescription }
+        }
     }
-    private func clearSplit(){splitFile=nil;splitSource="";splitOriginal="";splitCursor=0;secondaryAction=nil}
+    private func clearSplit(){splitFile=nil;splitSource="";splitOriginal="";splitCursor=0;secondaryAction=nil;splitJump=nil}
     @discardableResult private func saveSplit()->Bool {
         guard let file=splitFile,Data(splitSource.utf8) != Data(splitOriginal.utf8) else{return true}
         do{
@@ -888,13 +911,15 @@ struct WorkspaceView: View {
         guard sessionRestored else{return}
         let paths = tabs.map { relativeName($0) }
         guard workspaceReady else { return }
-        let retainedPaths = Set(paths)
+        let splitPath = splitFile.map { relativeName($0) }
+        let retainedPaths = Set(paths + [splitPath].compactMap { $0 })
         viewports.positions = viewports.positions.filter { retainedPaths.contains($0.key) }
         var savedLayout = layout
         savedLayout.terminalVisible = showCommands
         savedLayout.assistantVisible = showChat
         sessionJSON = EditorSession.store(sessionJSON, project: projectName, tabs: paths, active: selected.map { relativeName($0) },
-                                         layout: savedLayout, positions: viewports.positions)
+                                         layout: savedLayout, split: splitPath, splitVertical: splitVertical,
+                                         positions: viewports.positions)
     }
     @MainActor private func applyWorkspaceReplace(_ plan:WorkspaceReplace.Plan,_ paths:Set<String>) async throws{
         guard save(),let lease=RuntimeGate.shared.acquire() else{throw WorkspaceReplace.Failure(message:"Save both editors and stop running programs before applying.")}
@@ -998,8 +1023,8 @@ struct WorkspaceView: View {
         }
     }
 
-    private func captureViewport(_ file: URL, cursor: Int, scroll: CGPoint? = nil) {
-        guard loaded == file, selected == file else { return }
+    private func captureViewport(_ file: URL, cursor: Int, scroll: CGPoint? = nil, secondary: Bool = false) {
+        guard secondary ? splitFile == file : loaded == file && selected == file else { return }
         // Scroll callbacks bypass SwiftUI state and use the file's already validated path.
         let base = workspaceURLPathPrefix
         guard file.path.hasPrefix(base) else { return }
@@ -1097,21 +1122,40 @@ struct WorkspaceView: View {
         name=parent.isEmpty ? "":parent+"/"
         createFolderMode=folder;showCreate=true
     }
-    private func prepareRelocation(_ entry: WorkspaceFiles.Entry, _ move: Bool) {
+    private func prepareRelocation(_ entry: WorkspaceFiles.Entry, _ action: WorkspaceEntryAction) {
         relocationEntry = entry
-        movingEntry = move
-        relocationPath = move ? entry.path : entry.name
+        entryAction = action
+        switch action {
+        case .rename: relocationPath = entry.name
+        case .move: relocationPath = entry.path
+        case .copy: relocationPath = WorkspaceFiles.suggestedCopyPath(entry.path)
+        }
         showRelocation = true
     }
 
     private func relocateSelected() {
         guard let entry = relocationEntry, save() else { return }
         guard let lease = RuntimeGate.shared.acquire() else { error = "Another runtime is busy."; return }
+        if entryAction == .copy {
+            let base = root
+            let destination = relocationPath
+            copyingEntry = true
+            Task { @MainActor in
+                defer { copyingEntry = false; RuntimeGate.shared.release(lease) }
+                do {
+                    _ = try await Task.detached(priority: .utility) {
+                        try WorkspaceFiles.copyFile(root: base, path: entry.path, destination: destination)
+                    }.value
+                    refresh()
+                } catch { self.error = error.localizedDescription }
+            }
+            return
+        }
         defer { RuntimeGate.shared.release(lease) }
         do {
             let old = root.appendingPathComponent(entry.path, isDirectory: entry.directory)
             let new: URL
-            if movingEntry {
+            if entryAction == .move {
                 new = try WorkspaceFiles.moveEntry(root: root, path: entry.path, destination: relocationPath, directory: entry.directory)
             } else {
                 new = try WorkspaceFiles.renameEntry(root: root, path: entry.path, newName: relocationPath, directory: entry.directory)
@@ -1150,6 +1194,13 @@ struct WorkspaceView: View {
         func remap(_ url: URL) -> URL {
             WorkspaceFiles.relocatedURL(url, from: original, to: destination, directory: directory)
         }
+        let base = workspaceURLPathPrefix
+        var positions: [String: WorkspaceReadingPosition] = [:]
+        for (path, position) in viewports.positions {
+            let target = remap(root.appendingPathComponent(path)).path
+            if target.hasPrefix(base) { positions[String(target.dropFirst(base.count))] = position }
+        }
+        viewports.positions = positions
         tabs = tabs.map(remap)
         splitFile = splitFile.map(remap)
         selected = selected.map(remap)

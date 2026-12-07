@@ -20,6 +20,27 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertThrowsError(try WorkspaceFiles.removeEntry(root:root,path:"../escape",directory:false))
         XCTAssertEqual(try WorkspaceFiles.explorer(root:root).files.count,2)
     }
+    func testDuplicatePreservesBinarySourceAndRejectsConflicts() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: root) }
+        let source = try WorkspaceFiles.create(root: root, path: "src/asset.bin")
+        let bytes = Data([0, 255, 9, 0, 10])
+        try bytes.write(to: source)
+        XCTAssertEqual(WorkspaceFiles.suggestedCopyPath("src/asset.bin"), "src/asset copy.bin")
+        let copy = try WorkspaceFiles.copyFile(root: root, path: "src/asset.bin", destination: "src/asset copy.bin")
+        XCTAssertEqual(try Data(contentsOf: copy), bytes)
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+        XCTAssertThrowsError(try WorkspaceFiles.copyFile(root: root, path: "src/asset.bin", destination: "src/ASSET COPY.bin"))
+        XCTAssertThrowsError(try WorkspaceFiles.copyFile(root: root, path: "src/asset.bin", destination: "../escape.bin"))
+        try manager.createSymbolicLink(at: root.appendingPathComponent("linked"), withDestinationURL: source.deletingLastPathComponent())
+        XCTAssertThrowsError(try WorkspaceFiles.copyFile(root: root, path: "linked/asset.bin", destination: "copy.bin"))
+        XCTAssertThrowsError(try WorkspaceFiles.copyFile(root: root, path: "src/asset.bin", destination: "linked/copy.bin"))
+        XCTAssertEqual(try manager.contentsOfDirectory(atPath: source.deletingLastPathComponent().path).sorted(),
+                       ["asset copy.bin", "asset.bin"])
+    }
+
     func testMoveDirectoryRetargetsOpenPathsAndPreservesBytes() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

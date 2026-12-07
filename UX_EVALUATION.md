@@ -63,3 +63,9 @@ Evidence is a source walkthrough and portable tests using synthetic projects. Pe
 | User opens a file in a large project | Quick Open filtered by literal substring. | Recent tabs plus a cancellable fuzzy search across cached paths. | Compare open time and navigation errors on a matched repository. |
 
 Portable baseline 74 passing tests. Candidate core tests cover panel budgets, prior-session decoding, per-project isolation, stale Unicode cursor offsets, file/command ranking and history bounds. No runtime speed or usability improvement is inferred from the model tests. Simulator and physical device qualifications are separate gates.
+
+### Follow-up workspace checkpoint
+
+Split orientation, second file and reading position now restore per project. The Explorer stages a single-file duplicate outside the visible tree and rejects case-insensitive destination conflicts. Hiding Terminal preserves its existing session within the open workspace. These transitions need the next native run and physical touch/keyboard checks.
+
+The reusable Explorer benchmark ran seven alternating paired trials on Linux x86-64 with Swift 6.2.1, 10,100 synthetic entries and eight expansion states per trial. Median elapsed time for the eight operations was 335.035 ms when regrouping and sorting each time and 0.126 ms when reusing the tree. Output rows were compared for equality. The reused-tree measurement excludes the once-per-scan construction cost. This is a portable data-structure benchmark; iPad rendering, scrolling, launch time and energy remain unmeasured.
