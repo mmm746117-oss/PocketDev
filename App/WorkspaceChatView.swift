@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Docked chat: no autonomous actions; an exact snapshot is captured only at send.
+/// Docked chat with session-scoped permission for current-file edits and explicit user sends.
 struct WorkspaceChatView:View {
     let projectName:String
     @Binding var session:AgentChatArchive.Session
@@ -278,7 +278,7 @@ struct WorkspaceChatView:View {
                     if autoEdit { consent=true;send() }
                     else { reviewedInputs=requestInputs;showSendReview=true }
                 } label: { Image(systemName:"arrow.up.circle.fill").font(.title2).frame(minWidth:44,minHeight:44) }
-                    .accessibilityLabel("Review and send").disabled(!canSend)
+                    .accessibilityLabel(autoEdit ? "Send request" : "Review and send").disabled(!canSend)
             }
             HStack {
                 Menu {
@@ -291,7 +291,13 @@ struct WorkspaceChatView:View {
                         .font(.caption)
                 }.accessibilityLabel("AI permissions")
                 Spacer(minLength:0)
-                if !model.isEmpty { Text(model).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
+                if AgentProtocol.validKey(key) {
+                    AgentModelPicker(provider:$provider,endpoint:$endpoint,key:$key,model:$model,
+                                     title:model.isEmpty ? "Choose model" : model)
+                        .font(.caption2).lineLimit(1).accessibilityLabel("Choose AI model")
+                } else {
+                    Button("Connect model") { settings=true }.font(.caption2)
+                }
             }
         }.padding(10).disabled(busy)
     }
@@ -320,6 +326,7 @@ struct WorkspaceChatView:View {
         NavigationStack {
             Form {
                 Button("NVIDIA Build preset"){provider = .compatible;endpoint="https://integrate.api.nvidia.com/v1/chat/completions";model="";key="";syncScope()}
+                Button("OpenAI API preset"){provider = .compatible;endpoint=AgentProtocol.Provider.compatible.defaultEndpoint;model="";key="";syncScope()}
                 Picker("Provider",selection:$provider){ForEach(AgentProtocol.Provider.allCases,id:\.self){Text($0.rawValue).tag($0)}}.onChange(of:provider){_,v in endpoint=v.defaultEndpoint;key="";syncScope()}
                 TextField("HTTPS endpoint",text:$endpoint).textInputAutocapitalization(.never).autocorrectionDisabled().disabled(provider != .compatible).onChange(of:endpoint){_,_ in key="";syncScope()}
                 SecureField("API key",text:$key).textInputAutocapitalization(.never).autocorrectionDisabled().onChange(of:key){_,_ in consent=false;autoEdit=false}
@@ -332,7 +339,7 @@ struct WorkspaceChatView:View {
                 Button("Save key to Keychain"){credential(1)}.disabled(key.isEmpty)
                 Button("Forget saved key",role:.destructive){credential(2)}
                 Text(status).font(.caption)
-                Text("Keys are session-only unless saved explicitly. Completed chat turns survive panel changes during this project session. Save or restore a local transcript from the chat menu. No automatic source upload. Provider quotas and token limits vary.").font(.caption)
+                Text("Keys are session-only unless saved explicitly. Completed chat turns survive panel changes during this project session. Save or restore a local transcript from the chat menu. Source context is sent only by user request. Provider quotas and token limits vary. The OpenAI preset is an API connection, not ChatGPT account or Codex sign-in.").font(.caption)
             }.navigationTitle("AI configuration").toolbar{Button("Done"){consent=false;settings=false}}
         }.interactiveDismissDisabled(false)
     }

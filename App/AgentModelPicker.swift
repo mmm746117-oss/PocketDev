@@ -5,6 +5,7 @@ struct AgentModelPicker: View {
     @Binding var endpoint: String
     @Binding var key: String
     @Binding var model: String
+    var title: String = "Browse provider models"
     @State private var showing = false
     @State private var loading = false
     @State private var requestID: UUID?
@@ -13,7 +14,7 @@ struct AgentModelPicker: View {
     @State private var query = ""
 
     var body: some View {
-        Button("Browse provider models", systemImage: "list.bullet") {
+        Button(title, systemImage: "list.bullet") {
             result = nil
             status = ""
             query = ""
