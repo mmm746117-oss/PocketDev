@@ -41,6 +41,7 @@ struct WorkspaceChatView:View {
     @State private var includeFile=false
     @State private var edit=false
     @State private var settings=false
+    @State private var showCodexHost=false
     @State private var reviewContext=false
     @State private var contextPreview=""
     @State private var consent=false
@@ -57,6 +58,13 @@ struct WorkspaceChatView:View {
     @State private var captured:AgentContext.Snapshot?
     @State private var reviewed=false
     var body: some View {
+        Group {
+            if showCodexHost {
+                CodexHostChatView(allowed:allowWorkspaceContext,close:{showCodexHost=false})
+            } else { providerChat }
+        }
+    }
+    private var providerChat:some View {
         chatLifecycle
             .confirmationDialog("Save this conversation locally?", isPresented: $confirmSaveArchive, titleVisibility: .visible) {
                 Button("Save transcript") { archive(0) }
@@ -152,6 +160,7 @@ struct WorkspaceChatView:View {
                 Image(systemName: "gearshape").accessibilityLabel("AI settings")
             }.disabled(busy)
             Menu {
+                Button("Codex · Connect to host",systemImage:"sparkles") {showCodexHost=true}.disabled(busy || !allowWorkspaceContext)
                 Button("Advanced coding tools") { advanced() }.disabled(busy || source == nil)
                 Button("Save conversation locally") { confirmSaveArchive = true }.disabled(busy || turns.isEmpty)
                 Button("Restore saved conversation") { confirmRestoreArchive = true }.disabled(busy)

@@ -9,3 +9,6 @@
 | Embedded language runtimes | Isolation and coverage | Bundled Python, JavaScriptCore and Wasmi have earlier qualification for their listed workloads. Their shared iOS app process does not establish isolation between untrusted code and app data. Language capability and native parser availability are independently tracked in RUNTIME_GUIDE.md. |
 
 The pinned app-server has an in-process transport. That removes the need for a local child process for the transport alone. It does not remove the environment manager or tool execution requirements. On this Linux executor the official sandbox blocked even an empty read-only thread with Bubblewrap's NETLINK_ROUTE operation-not-permitted error. The newer library probe covers compilation only and has not run on Apple hardware.
+
+
+Host fallback is now a source-level candidate using the pinned upstream TLS-protected WebSocket protocol. Local Linux tool environment lacks Rust and Apple SDK, and external Git fetch failed DNS. The native compilation probe is separately queued through an Apple CI workflow if repository permissions allow it; no platform impossibility is inferred from this environment. Local OAuth callback, live agent turns and source sync remain open.
