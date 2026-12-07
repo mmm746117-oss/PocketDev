@@ -31,3 +31,10 @@ Use disposable projects. Compare Build #53 with the next candidate on iPad Air 5
 For the follow-up revision, hide and reopen a Terminal that is waiting for Python input and check that input, output and history remain usable. Switch projects with a two-file split, reopen, and verify orientation and both caret positions. Duplicate a binary file and compare bytes, then enter an existing destination and verify the original destination is preserved.
 
 Verify the execution chooser's recommendations for a supported local file, GitHub workflow and remote workspace. Confirm each route keeps existing review and cost disclosures. Stage a single file in a nested repository and verify its path in Git status. In Diagnostics, confirm the workspace layout and duplicate protection groups complete.
+
+### Security and interface scale batch
+
+- Open an imported disposable workspace in Restricted Mode. Verify edit/save works, Run/terminal/project tasks and attachments are gated, and explicit trust unlocks only their normal reviewed workflows. Return to Restricted Mode and repeat.
+- Validate malformed JSON, malformed CommonJS and a Python proposal with escaped structural line breaks. Verify file and buffer bytes are preserved. Confirm legal Python string escapes pass. Run the in-app AI syntax preflight.
+- Use a nested context menu to create a path with one intermediate folder. Verify that clearing the name does not switch to the root. Retry with case-only duplicate and a symlink destination.
+- Test all six zoom presets in portrait, landscape and a small window. Try keyboard zoom commands and independent font changes with unsaved code, a terminal transcript and an open AI conversation. Check touch targets, VoiceOver and Dynamic Type.

@@ -4,6 +4,7 @@ import SwiftTerm
 // Line-oriented keyboard input; not a PTY.
 struct TerminalOutput: UIViewRepresentable {
     let transcript: String
+    let fontSize: Double
     let onInput: (ArraySlice<UInt8>) -> Void
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> TerminalView {
@@ -13,6 +14,9 @@ struct TerminalOutput: UIViewRepresentable {
     }
     func updateUIView(_ view: TerminalView, context: Context) {
         context.coordinator.onInput = onInput
+        if view.font.pointSize != CGFloat(fontSize) {
+            view.font = UIFont.monospacedSystemFont(ofSize: CGFloat(fontSize), weight: .regular)
+        }
         let previous = context.coordinator.previous
         let next: String
         if transcript.hasPrefix(previous) {

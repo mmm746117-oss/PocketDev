@@ -101,3 +101,7 @@ Observed duplicate Explorer toggles, expanding tab strip, minimap width/lag repo
 
 ## Third screenshot follow-up — 2026-12-07
 Nested creation: test long press folder then New folder here, enter only child name, verify parent and reveal; repeat with selected folder plus menu, nested child, root selection and duplicate rejection. Chat: test model long identifiers and narrow width, permission selection, keyboard and VoiceOver. Minimap: scroll native editor without moving caret, drag marker in both directions, switch files, resize terminal, rotate and toggle wrap; compare scroll performance and short/long documents on physical iPad. Source changes and fixtures only, not device-qualified.
+
+### Restricted Mode and scaling
+
+Source walkthrough on the merged Build #58 baseline. Restricted Mode gives first-time users an explicit trust decision before their first project run. The Maestro flow now exercises that decision and repeats Run. Session-scoped auto edit still requires confirming what is sent and routes through syntax/snapshot validation. Six scale presets update SwiftUI layout and selected UIKit presentation without remounting the editor. App-wide system sheets, compact layouts at 150%, minimap viewport accuracy and SwiftTerm behavior on font change need device checks. No mobile test, usability observation, or performance improvement is claimed.

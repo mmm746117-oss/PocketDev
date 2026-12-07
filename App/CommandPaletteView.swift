@@ -18,6 +18,8 @@ struct CommandPaletteView: View {
 
     let actions: [Action]
     let select: (Action) -> Void
+    @Environment(\.workspaceScale) private var scale
+    @ScaledMetric(relativeTo: .body) private var labelSize = 17.0
     @Environment(\.dismiss) private var dismiss
     @SceneStorage("workspaceCommandHistoryV1") private var historyJSON = ""
     @State private var query = ""
@@ -80,7 +82,7 @@ struct CommandPaletteView: View {
             .onKeyPress(.escape) { dismiss(); return .handled }
             .onChange(of: query) { _, _ in highlighted = nil }
             .accessibilityIdentifier("command-palette.search")
-            .padding()
+            .padding(scale.points(16))
     }
 
     private var resultList: some View {
@@ -103,7 +105,7 @@ struct CommandPaletteView: View {
             perform(action)
         } label: {
             HStack {
-                Label(details.title, systemImage: details.icon)
+                Label(details.title, systemImage: details.icon).font(.system(size: scale.points(labelSize)))
                 Spacer()
                 Text(details.shortcut).font(.caption.monospaced()).foregroundStyle(.secondary)
             }

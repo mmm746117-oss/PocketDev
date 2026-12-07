@@ -33,14 +33,18 @@ struct WorkspaceDivider: View {
 
 struct WorkspaceActivityBar: View {
     let actions: [WorkspaceActivity]
+    @Environment(\.workspaceScale) private var scale
+    @ScaledMetric(relativeTo: .body) private var iconSize = 17.0
+    private var itemSize: Double { scale.target(44) }
 
     var body: some View {
         ScrollView(.vertical) {
-            VStack(spacing: 2) {
+            VStack(spacing: scale.points(2)) {
                 ForEach(actions) { action in
                     Button(action: action.perform) {
                         Image(systemName: action.icon)
-                            .frame(width: 44, height: 44)
+                            .font(.system(size: scale.points(iconSize)))
+                            .frame(width: itemSize, height: itemSize)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -48,9 +52,9 @@ struct WorkspaceActivityBar: View {
                     .accessibilityIdentifier("activity." + action.id)
                     .help(action.title)
                 }
-            }.padding(.vertical, 4)
+            }.padding(.vertical, scale.points(4))
         }
-        .frame(width: 44)
+        .frame(width: itemSize)
         .background(.bar)
     }
 }
@@ -64,4 +68,15 @@ struct WorkspaceActivity: Identifiable {
 
 final class WorkspaceViewportCache {
     var positions: [String: WorkspaceReadingPosition] = [:]
+}
+
+private struct WorkspaceScaleKey: EnvironmentKey {
+    static let defaultValue = WorkspaceScale.standard
+}
+
+extension EnvironmentValues {
+    var workspaceScale: WorkspaceScale {
+        get { self[WorkspaceScaleKey.self] }
+        set { self[WorkspaceScaleKey.self] = newValue }
+    }
 }

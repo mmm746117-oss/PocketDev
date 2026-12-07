@@ -100,8 +100,7 @@ enum WorkspaceFiles {
         return result
     }
     static func createFolder(root:URL,path:String)throws->URL {
-        let result=try vacantDestination(root:root,path:path,directory:true)
-        guard !FileManager.default.fileExists(atPath:result.path), (try? result.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink) != true else {throw CocoaError(.fileWriteFileExists)}
+        let result = try vacantDestination(root: root, path: path, directory: true)
         try FileManager.default.createDirectory(at:result,withIntermediateDirectories:false)
         return result
     }
@@ -190,17 +189,22 @@ enum WorkspaceFiles {
         return result.sorted { $0.path < $1.path }
     }
     static func create(root: URL, path: String) throws -> URL {
-        let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        guard !parts.isEmpty, parts.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") && !$0.contains("\\") && !$0.contains("\0") }) else { throw CocoaError(.fileWriteInvalidFileName) }
-        var parent = root
+        let parts = try components(path)
+        var parent = root.resolvingSymlinksInPath().standardizedFileURL
         for part in parts.dropLast() {
+            let siblings = try FileManager.default.contentsOfDirectory(atPath: parent.path)
             parent.appendPathComponent(part, isDirectory: true)
-            if FileManager.default.fileExists(atPath: parent.path) {
+            if siblings.contains(part) {
                 let values = try parent.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
                 guard values.isDirectory == true, values.isSymbolicLink != true else { throw CocoaError(.fileWriteInvalidFileName) }
-            } else { try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false) }
+            } else {
+                guard !siblings.contains(where: { $0.caseInsensitiveCompare(part) == .orderedSame }) else {
+                    throw CocoaError(.fileWriteFileExists)
+                }
+                try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+            }
         }
-        let file = parent.appendingPathComponent(parts.last!)
+        let file = try vacantDestination(root: root, path: path, directory: false)
         try Data().write(to: file, options: .withoutOverwriting)
         return file
     }

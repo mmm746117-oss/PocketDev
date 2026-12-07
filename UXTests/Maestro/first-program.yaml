@@ -17,6 +17,9 @@ name: Create and run a first local JavaScript file
 - hideKeyboard
 - tapOn:
     id: editor.run-local
+- tapOn: Trust this workspace for this session
+- tapOn:
+    id: editor.run-local
 - tapOn:
     id: terminal.options
 - tapOn: SwiftTerm output

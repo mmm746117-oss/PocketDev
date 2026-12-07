@@ -393,6 +393,19 @@ enum DiagnosticSuite {
                         "Duplicate bytes or destination collision protection failed")
             return "Binary source preserved and occupied destination rejected."
         })
+        results.append(await check("AI edit syntax preflight") {
+            try await AgentEditSyntax.validate(path: "fixture.json", replacement: #"{"literal":"\\n"}"#)
+            let malformedJSON = (try? await AgentEditSyntax.validate(path: "fixture.json", replacement: #"{\n"x":1}"#)) == nil
+            let malformedCommonJS = (try? await AgentEditSyntax.validate(path: "fixture.cjs", replacement: "const =")) == nil
+            try require(malformedJSON && malformedCommonJS, "An invalid JSON or CommonJS proposal passed preflight.")
+            if WorkspaceTaskRunner.pythonAvailable {
+                try await AgentEditSyntax.validate(path: "fixture.py", replacement: "raise RuntimeError('a syntax check must not run this')\n")
+                let malformedPython = (try? await AgentEditSyntax.validate(path: "fixture.py", replacement: "def run():\\n    pass")) == nil
+                try require(malformedPython, "Escaped structural Python line breaks passed preflight.")
+                return "JSON, CommonJS and CPython rejected malformed proposals. The Python fixture was compiled without running it."
+            }
+            return "JSON and CommonJS rejected malformed proposals. This build has no bundled CPython."
+        })
         results.append(await check("Editor find, replace and UTF-16 navigation") {
             let source="😀 cat CAT scatter\r\ncat\n"
             let options=EditorFind.Options(wholeWord:true)

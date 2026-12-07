@@ -18,6 +18,8 @@ enum WorkspaceCommand: String, CaseIterable, Identifiable, Codable, Sendable {
     case tasks, search, replace, symbols, terminal, chat, agent, verify, diagnostics, refresh, settings, overview
     case git, runFile, snippets, format, split, find, line, outline, completion, inspect, explorer, focus
 
+    case zoomIn, zoomOut, zoomReset, editorFontLarger, editorFontSmaller, editorFontReset
+
     var id: String { rawValue }
 
     var details: Details {
@@ -56,6 +58,12 @@ enum WorkspaceCommand: String, CaseIterable, Identifiable, Codable, Sendable {
         case .inspect: return .init(title: "Inspect symbol", category: .editor, icon: "scope")
         case .explorer: return .init(title: "Toggle Explorer", category: .workspace, icon: "sidebar.leading")
         case .focus: return .init(title: "Toggle Focus mode", category: .settings, icon: "viewfinder")
+        case .zoomIn: return .init(title: "Zoom In", category: .settings, icon: "plus.magnifyingglass", shortcut: "⌘+", keywords: "interface scale")
+        case .zoomOut: return .init(title: "Zoom Out", category: .settings, icon: "minus.magnifyingglass", shortcut: "⌘−", keywords: "interface scale")
+        case .zoomReset: return .init(title: "Reset Zoom", category: .settings, icon: "arrow.counterclockwise", shortcut: "⌘0")
+        case .editorFontLarger: return .init(title: "Increase Editor Font Size", category: .editor, icon: "textformat.size.larger")
+        case .editorFontSmaller: return .init(title: "Decrease Editor Font Size", category: .editor, icon: "textformat.size.smaller")
+        case .editorFontReset: return .init(title: "Reset Editor Font Size", category: .editor, icon: "arrow.counterclockwise")
         }
     }
 }

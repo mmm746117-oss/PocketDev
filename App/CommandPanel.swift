@@ -32,6 +32,10 @@ struct CommandPanel: View {
     @State private var historyIndex = 0
     @State private var draft = ""
     @FocusState private var commandFocused: Bool
+    @Environment(\.workspaceScale) private var scale
+    @ScaledMetric(relativeTo: .body) private var dynamicBodySize = 17.0
+    @AppStorage("terminalFontSize") private var preferredTerminalFont = 13.0
+    private var terminalFont: Double { scale.points(dynamicBodySize * min(24, max(11, preferredTerminalFont)) / 17) }
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var terminalRenderer = true
     @State private var transcript = "Local utilities — type help. Select a runtime from the menu."
@@ -130,10 +134,10 @@ struct CommandPanel: View {
                     .accessibilityIdentifier("terminal.options")
             }.font(.caption)
             }
-            if terminalRenderer { TerminalOutput(transcript: transcript, onInput: terminalInput) }
-            else { ScrollView { Text(transcript).font(.system(.footnote, design: .monospaced)).textSelection(.enabled).accessibilityIdentifier("terminal.transcript").frame(maxWidth: .infinity, alignment: .leading) } }
+            if terminalRenderer { TerminalOutput(transcript: transcript, fontSize: terminalFont, onInput: terminalInput) }
+            else { ScrollView { Text(transcript).font(.system(size: terminalFont, design: .monospaced)).textSelection(.enabled).accessibilityIdentifier("terminal.transcript").frame(maxWidth: .infinity, alignment: .leading) } }
             HStack {
-                TextField(canSendInput ? "Enter response" : "Command", text: $input).font(.system(.body, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never).focused($commandFocused).onSubmit(execute)
+                TextField(canSendInput ? "Enter response" : "Command", text: $input).font(.system(size: max(14, terminalFont), design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never).focused($commandFocused).onSubmit(execute)
                 if horizontalSizeClass == .compact {
                     Menu {
                         Button("Previous command",systemImage:"chevron.up") { recall(-1) }.disabled(running || historyIndex == 0)
@@ -151,7 +155,7 @@ struct CommandPanel: View {
                 }
                 #endif
             }
-        }.padding(8).frame(maxHeight: .infinity)
+        }.padding(scale.points(8)).frame(maxHeight: .infinity)
         .onChange(of: presented) { _, visible in if !visible { commandFocused = false } }
         .onChange(of: commandFocused) { _, focused in onInputFocus(focused) }
         .onChange(of: requestedRun, initial: true) { _, request in

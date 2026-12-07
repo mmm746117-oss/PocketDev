@@ -45,3 +45,7 @@ Use the repository-scoped PocketDev UX evaluator at `.agents/skills/pocketdev-ux
 ## Native workspace UX overhaul (owner, 2026-12-07)
 
 Keep the editor central, dock interactive output beneath it, and keep the assistant independent at regular widths. Narrow layouts use native navigation and on-demand tools. Route shared actions through stable command identities. Persist layout and reading positions per project. Preserve existing local runtimes, Git and editor capabilities, and keep review and authorization visible throughout AI and remote workflows. Use UX_EVALUATION.md and RELEASE_CHECKLIST.md for paired checks, accessibility and consolidated device acceptance. Build one IPA per coherent milestone.
+
+## Codex, security and interface scaling
+
+Qualify only the official Codex harness under a pinned upstream reference. Keep provider APIs distinct. Use SECURITY.md, PLATFORM_LIMITATIONS.md and CODEX_INTEGRATION.md to record tested and unverified boundaries. Keep untrusted workspaces editable and require trust before executing project code or sending automatic context. Preserve explicit external consent. Run syntax-only validation before supported AI edits, preserving source escapes and recovery snapshots. Use layout-aware zoom with independent code, AI and terminal fonts.

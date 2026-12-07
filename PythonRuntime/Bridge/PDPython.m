@@ -97,8 +97,8 @@ static int PDTrace(PyObject *obj, PyFrameObject *frame, int event, PyObject *arg
 
 // Call on a single dedicated interpreter thread. Not yet linked.
 static PyObject *replNamespace;
-NSString *PDRunPython(NSString *source, NSURL *library, BOOL repl, BOOL reset, int *status) {
-    *status = -1;
+// Both entry points share the same dedicated Python worker and interpreter initialization.
+static NSString *PDEnsurePython(NSURL *library) {
     if (!Py_IsInitialized()) {
         PyPreConfig preconfig;
         PyPreConfig_InitIsolatedConfig(&preconfig);
@@ -136,6 +136,40 @@ NSString *PDRunPython(NSString *source, NSURL *library, BOOL repl, BOOL reset, i
         if (error) return error;
         PyEval_SaveThread();
     }
+    return nil;
+}
+
+NSString *PDCheckPythonSyntax(NSString *source, NSURL *library) {
+    if ([source lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 65536 ||
+        [source rangeOfString:[NSString stringWithFormat:@"%C", (unichar)0]].location != NSNotFound) {
+        return @"Unsupported Python source size or encoding.";
+    }
+    NSString *failure = PDEnsurePython(library);
+    if (failure) return failure;
+    PyGILState_STATE gil = PyGILState_Ensure();
+    PyCompilerFlags flags = { .cf_flags = PyCF_IGNORE_COOKIE, .cf_feature_version = PY_MINOR_VERSION };
+    PyObject *code = Py_CompileStringExFlags(source.UTF8String, "<proposed edit>", Py_file_input, &flags, -1);
+    NSString *diagnostic = nil;
+    if (code) {
+        Py_DECREF(code);
+    } else {
+        PyObject *error = PyErr_GetRaisedException();
+        PyObject *line = error ? PyObject_GetAttrString(error, "lineno") : NULL;
+        long number = line && PyLong_Check(line) ? PyLong_AsLong(line) : 0;
+        diagnostic = number > 0 ? [NSString stringWithFormat:@"Python syntax rejected at line %ld.", number] :
+            @"Python syntax rejected.";
+        Py_XDECREF(line);
+        Py_XDECREF(error);
+        PyErr_Clear();
+    }
+    PyGILState_Release(gil);
+    return diagnostic;
+}
+
+NSString *PDRunPython(NSString *source, NSURL *library, BOOL repl, BOOL reset, int *status) {
+    *status = -1;
+    NSString *initializationError = PDEnsurePython(library);
+    if (initializationError) return initializationError;
     PyGILState_STATE gil = PyGILState_Ensure();
     // iOS path initialization may replace PyConfig.executable with "python3".
     // Set the actual guest executable before any extension imports.

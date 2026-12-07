@@ -2,6 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct GitHubActionsView: View {
+    let allowDispatch: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var repositoryText = ""
     @State private var token = ""
@@ -21,6 +22,7 @@ struct GitHubActionsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if !allowDispatch { Text("Restricted workspace · workflow dispatch disabled").font(.caption).foregroundStyle(.secondary) }
                 connectionSection
                 if let repository = loadedRepository {
                     dispatchSection(repository)
@@ -75,7 +77,7 @@ struct GitHubActionsView: View {
                     .font(.caption)
             }
             Button("Review dispatch") { reviewDispatch() }
-                .disabled(workflowID == nil || token.isEmpty || !GitHubActionsProtocol.validRef(gitRef))
+                .disabled(!allowDispatch || workflowID == nil || token.isEmpty || !GitHubActionsProtocol.validRef(gitRef))
             Text("Runs a manual workflow from GitHub. Check the workflow's required inputs before dispatch.")
                 .font(.caption)
             if let dispatchedRun, let link = repository.webRun(dispatchedRun) {
@@ -155,7 +157,7 @@ struct GitHubActionsView: View {
     }
 
     private func dispatch() {
-        guard !busy, let repository = loadedRepository, let workflowID else { return }
+        guard allowDispatch, !busy, let repository = loadedRepository, let workflowID else { return }
         let ref = gitRef, credential = token, inputs = approvedInputs
         busy = true
         status = ""

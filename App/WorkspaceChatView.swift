@@ -5,13 +5,19 @@ struct WorkspaceChatView:View {
     let projectName:String
     @Binding var session:AgentChatArchive.Session
     let root:URL
+    let allowWorkspaceContext: Bool
     let availablePaths:[String]
     let path:String?
     let source:String?
-    let apply:(String,String,String)->Bool
+    let apply:(String,String,String) async throws -> Void
+    let undo:(String,String,String) throws -> Void
     let projectAgent: () -> Void
     let advanced:()->Void
     let close:()->Void
+    @Environment(\.workspaceScale) private var scale
+    @ScaledMetric(relativeTo: .body) private var dynamicBodySize = 17.0
+    @AppStorage("assistantFontSize") private var assistantFontSize = 15.0
+    private var chatFont: Font { .system(size: scale.points(dynamicBodySize * min(24, max(12, assistantFontSize)) / 17)) }
     @AppStorage("chatProvider") private var provider=AgentProtocol.Provider.compatible
     @AppStorage("chatEndpoint") private var endpoint=AgentProtocol.Provider.compatible.defaultEndpoint
     @AppStorage("chatModel") private var model=""
@@ -44,6 +50,7 @@ struct WorkspaceChatView:View {
     @State private var confirmAutoEdit=false
     @State private var lastEdit: (before:AgentContext.Snapshot,after:String)?
     @State private var busy=false
+    @State private var validatingEdit = false
     @State private var status=""
     @State private var task:Task<Void,Never>?
     @State private var proposal:AgentProtocol.Proposal?
@@ -103,6 +110,20 @@ struct WorkspaceChatView:View {
             if busy { Button("Cancel request", role: .cancel) { task?.cancel() }.padding(6) }
         }
         .onAppear { syncScope() }
+        .onChange(of: allowWorkspaceContext) { _, allowed in
+            if !allowed {
+                task?.cancel()
+                attachments = []
+                includeFile = false
+                includeHistory = false
+                edit = false
+                autoEdit = false
+                reviewedInputs = nil
+                consent = false
+                captured = nil
+                proposal = nil
+            }
+        }
         .onChange(of: scope) { old, next in
             task?.cancel()
             autoEdit=false;lastEdit=nil
@@ -142,13 +163,13 @@ struct WorkspaceChatView:View {
                 Image(systemName: "ellipsis.circle")
             }
             Button(action: close) { Image(systemName: "xmark").accessibilityLabel("Close AI chat") }
-        }.padding(10)
+        }.padding(scale.points(10))
     }
 
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
+                LazyVStack(alignment: .leading, spacing: scale.points(12)) {
                     if turns.isEmpty {
                         if key.isEmpty || model.isEmpty {
                             Text("Connect a model to start coding with AI.").font(.caption).foregroundStyle(.secondary)
@@ -168,7 +189,7 @@ struct WorkspaceChatView:View {
                     if !status.isEmpty { Text(status).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
                     if busy { ProgressView("Requesting model…") }
                     Color.clear.frame(height: 1).id("end")
-                }.padding(10)
+                }.padding(scale.points(10))
             }.onChange(of: turns.count) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
         }
     }
@@ -180,8 +201,8 @@ struct WorkspaceChatView:View {
             Text("Assistant").font(.caption.bold()).foregroundStyle(.secondary)
             Text(turn.answer).textSelection(.enabled)
         }
-        .font(.footnote)
-        .padding(8)
+        .font(chatFont)
+        .padding(scale.points(8))
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
     }
@@ -197,17 +218,24 @@ struct WorkspaceChatView:View {
                 Toggle("Reviewed complete file", isOn: $reviewed)
             }
             Button("Apply to editor") {
-                if apply(captured.path, captured.text, proposal.replacement) {
-                    lastEdit=(captured,proposal.replacement)
-                    self.proposal = nil
-                    self.captured = nil
-                    status = "Applied. Save to write to disk."
-                } else {
-                    status = "Active file changed. Edit not applied."
-                    reviewed = false
+                guard !validatingEdit else { return }
+                validatingEdit = true
+                Task { @MainActor in
+                    defer { validatingEdit = false }
+                    do {
+                        try await apply(captured.path, captured.text, proposal.replacement)
+                        lastEdit=(captured,proposal.replacement)
+                        self.proposal = nil
+                        self.captured = nil
+                        status = "Applied. Save to write to disk."
+                    } catch {
+                        status = error.localizedDescription
+                        reviewed = false
+                    }
                 }
-            }.disabled(!reviewed || busy)
-        }.font(.footnote).padding(8)
+            }.disabled(!reviewed || busy || validatingEdit || !allowWorkspaceContext)
+            if validatingEdit { ProgressView("Validating edit…") }
+        }.font(chatFont).padding(scale.points(8))
     }
 
     private var streamingProgress: some View {
@@ -219,13 +247,13 @@ struct WorkspaceChatView:View {
     }
 
     private var canSend: Bool {
-        !busy && !key.isEmpty && !model.isEmpty &&
+        !busy && !validatingEdit && !key.isEmpty && !model.isEmpty &&
             !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (!edit || (source != nil && includeFile))
     }
 
     // Approval is bound to the current inputs, including the exact selected source.
     private var requestInputs: [String] {
-        var values = [provider.rawValue, endpoint, model, key, prompt, String(tokens), String(streaming),
+        var values = [String(allowWorkspaceContext), provider.rawValue, endpoint, model, key, prompt, String(tokens), String(streaming),
                       String(edit), String(includeFile), String(includeHistory)]
         if includeFile { values += [path ?? "", source ?? ""] }
         for item in attachments { values += [item.path, item.text] }
@@ -240,8 +268,11 @@ struct WorkspaceChatView:View {
     }
 
     private var composer: some View {
-        VStack(alignment:.leading,spacing:10) {
-            if includeFile,let path,let source {
+        VStack(alignment:.leading,spacing:scale.points(10)) {
+            if !allowWorkspaceContext {
+                Text("Restricted Mode · project context unavailable").font(.caption).foregroundStyle(.secondary)
+            }
+            if allowWorkspaceContext,includeFile,let path,let source {
                 HStack(spacing:6) {
                     Button {
                         contextPreview=source
@@ -253,7 +284,7 @@ struct WorkspaceChatView:View {
                     }
                 }.font(.caption)
             }
-            if !attachments.isEmpty {
+            if allowWorkspaceContext && !attachments.isEmpty {
                 Button("\(attachments.count) attached files",systemImage:"paperclip"){showAttachments=true}.font(.caption)
             }
             if AgentProtocol.validKey(key) {
@@ -264,30 +295,32 @@ struct WorkspaceChatView:View {
                     .accessibilityLabel("Choose AI model. Current model: "+model)
             }
             TextField(edit ? "Describe an edit…" : "Ask about your code…",text:$prompt,axis:.vertical)
-                .font(.body).lineLimit(2...5).padding(10)
+                .font(chatFont).lineLimit(2...5).padding(scale.points(10))
                 .background(Color.secondary.opacity(0.08),in:RoundedRectangle(cornerRadius:10))
                 .accessibilityIdentifier("chat.prompt")
             composerControls
-        }.padding(12).disabled(busy)
+        }.padding(scale.points(12)).disabled(busy || validatingEdit)
     }
 
     private var composerControls:some View {
         ViewThatFits(in:.horizontal) {
             HStack(spacing:4) {
                 modeControl
-                contextControl
-                permissionControl
+                if allowWorkspaceContext {
+                    contextControl
+                    permissionControl
+                }
                 Spacer(minLength:0)
                 sendControl
             }
             VStack(alignment:.leading,spacing:2) {
                 HStack(spacing:4) {
                     modeControl
-                    contextControl
+                    if allowWorkspaceContext { contextControl }
                     Spacer(minLength:0)
                     sendControl
                 }
-                permissionControl
+                if allowWorkspaceContext { permissionControl }
             }
         }
     }
@@ -295,7 +328,7 @@ struct WorkspaceChatView:View {
     private var modeControl:some View {
         Menu {
             Button("Ask",systemImage:"bubble.left"){edit=false;includeFile=false;consent=false}
-            Button("Edit",systemImage:"pencil"){edit=true;includeFile=true;consent=false}.disabled(source==nil)
+            Button("Edit",systemImage:"pencil"){edit=true;includeFile=true;consent=false}.disabled(source==nil || !allowWorkspaceContext)
             Button("Open Project Agent",systemImage:"sparkles",action:projectAgent)
         } label: {
             Label(edit ? "Edit":"Ask",systemImage:"chevron.down")
@@ -325,18 +358,19 @@ struct WorkspaceChatView:View {
 
     private var sendControl:some View {
         Button {
-            if autoEdit {consent=true;send()}
-            else {reviewedInputs=requestInputs;showSendReview=true}
+            reviewedInputs = requestInputs
+            showSendReview = true
         } label: {
             Image(systemName:"arrow.up.circle.fill").font(.title2).frame(width:44,height:44)
-        }.accessibilityLabel(autoEdit ? "Send request":"Review and send").disabled(!canSend)
+        }.accessibilityLabel("Review and send").disabled(!canSend)
     }
 
     private func undoEdit(_ checkpoint:(before:AgentContext.Snapshot,after:String)) {
-        if apply(checkpoint.before.path,checkpoint.after,checkpoint.before.text) {
-            lastEdit=nil
-            status="AI edit undone in editor. Save to write to disk."
-        } else { status="File changed. Undo not applied." }
+        do {
+            try undo(checkpoint.before.path, checkpoint.after, checkpoint.before.text)
+            lastEdit = nil
+            status = "AI edit undone in editor. Save to write to disk."
+        } catch { status = error.localizedDescription }
     }
 
     private var attachmentPicker: some View {
@@ -407,12 +441,12 @@ struct WorkspaceChatView:View {
         consent=false;autoEdit=false
     }
     private func send(){
-        guard !busy,consent,session.scope==scope else{return}
+        guard canSend,consent,session.scope==scope else{return}
         let requestScope=scope
-        let q=prompt,p=provider,url=endpoint,k=key,m=model,limit=tokens,mode:AgentProtocol.Mode=edit ? .edit:.explain
-        let snapshot:AgentContext.Snapshot? = includeFile && path != nil && source != nil ? .init(path:path!,text:source!):nil
-        let history=includeHistory ? AgentContext.boundedHistory(turns):[]
-        let refs=attachments,useStream=streaming,applyAutomatically=autoEdit
+        let q=prompt,p=provider,url=endpoint,k=key,m=model,limit=tokens,mode:AgentProtocol.Mode=allowWorkspaceContext && edit ? .edit:.explain
+        let snapshot:AgentContext.Snapshot? = allowWorkspaceContext && includeFile && path != nil && source != nil ? .init(path:path!,text:source!):nil
+        let history=allowWorkspaceContext && includeHistory ? AgentContext.boundedHistory(turns):[]
+        let refs=allowWorkspaceContext ? attachments : [],useStream=streaming,applyAutomatically=allowWorkspaceContext && autoEdit
         consent=false;busy=true;status="";proposal=nil;captured=nil;reviewed=false;partial="";usage=nil
         task=Task{@MainActor in
             defer{busy=false;partial=""}
@@ -425,9 +459,18 @@ struct WorkspaceChatView:View {
                 usage = completion.usage
                 if mode == .edit {
                     let next=try AgentProtocol.proposal(text,path:snapshot?.path)
-                    if applyAutomatically,autoEdit,let snapshot,apply(snapshot.path,snapshot.text,next.replacement) {
-                        lastEdit=(snapshot,next.replacement)
-                        status="AI edit applied. Save or run to write to disk."
+                    if applyAutomatically, autoEdit, let snapshot {
+                        do {
+                            try await apply(snapshot.path, snapshot.text, next.replacement)
+                            lastEdit = (snapshot, next.replacement)
+                            status = "AI edit applied. Save or run to write to disk."
+                        } catch is CancellationError {
+                            throw CancellationError()
+                        } catch {
+                            status = error.localizedDescription
+                            proposal = next
+                            captured = snapshot
+                        }
                     } else { proposal=next;captured=snapshot }
                     turns=Array((turns+[.init(question:q,answer:next.explanation)]).suffix(12))
                 }else{turns=Array((turns+[.init(question:q,answer:text)]).suffix(12))}

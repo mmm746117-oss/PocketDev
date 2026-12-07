@@ -20,6 +20,9 @@ struct WorkspaceView: View {
     let documents:URL
     let switchProject:(String)->Void
     @State private var showProjects=false
+    @State private var trust = WorkspaceTrust.restricted
+    @State private var showTrust = false
+    @State private var trustAction: String?
     @State private var showEditorSettings=false
     @State private var showSnippets=false
     @State private var snippetFile:URL?
@@ -30,6 +33,8 @@ struct WorkspaceView: View {
     @State private var formatSnapshot=""
     @AppStorage("editorAppearance") private var editorAppearance="system"
     @AppStorage("workspaceAccent") private var workspaceAccent="system"
+    @AppStorage("workspaceInterfaceScale") private var interfacePercent = WorkspaceScale.standard.rawValue
+    private var interfaceScale: WorkspaceScale { WorkspaceScale(rawValue: interfacePercent) ?? .standard }
     @AppStorage("editorFontSize") private var editorFontSize=15.0
     @AppStorage("editorWrap") private var editorWrap=true
     @AppStorage("editorLineNumbers") private var editorLineNumbers=true
@@ -160,7 +165,7 @@ struct WorkspaceView: View {
     private var workspaceNavigation:some View {
         NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
             explorerColumn
-            .navigationSplitViewColumnWidth(min: 180, ideal: CGFloat(layout.explorerWidth), max: 380)
+            .navigationSplitViewColumnWidth(min: 180, ideal: CGFloat(min(380, max(180, interfaceScale.points(layout.explorerWidth)))), max: 380)
             .navigationTitle(projectName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -177,9 +182,14 @@ struct WorkspaceView: View {
                 Button { showPalette=true } label: { Image(systemName:"command").accessibilityLabel("Command Palette") }.accessibilityIdentifier("workspace.command-palette").keyboardShortcut("p",modifiers:[.command,.shift])
                 Menu {
                     Button("Switch project",systemImage:"folder"){showProjects=true}
+                    Button(trust == .trusted ? "Workspace trusted…" : "Trust workspace…",
+                           systemImage: trust == .trusted ? "checkmark.shield" : "lock.shield") {
+                        trustAction = nil
+                        showTrust = true
+                    }
                     Button("Refresh files",systemImage:"arrow.clockwise"){refresh()}
                     if horizontalSizeClass == .compact { Button("Execution backends", systemImage:"point.3.connected.trianglepath.dotted") { showExecutionBackends=true } }
-                    Button("Project Tasks", systemImage: "checklist") { if save() { showProjectTasks = true } }
+                    Button("Project Tasks", systemImage: "checklist") { if allow(.runProjectCode), save() { showProjectTasks = true } }
                     Button("Project Trash", systemImage: "trash") { openTrash() }
                 } label:{Image(systemName:"folder.badge.gearshape").accessibilityLabel("Project management")}
                 Button { showQuickOpen = true } label: { Image(systemName:"doc.text.magnifyingglass").accessibilityLabel("Quick Open") }.keyboardShortcut("p",modifiers:.command)
@@ -201,11 +211,22 @@ struct WorkspaceView: View {
 
     private var workspaceEditorSheets: some View {
         workspaceNavigation
+        .confirmationDialog("Workspace trust", isPresented: $showTrust, titleVisibility: .visible) {
+            if trust == .restricted {
+                Button("Trust this workspace for this session") { trust = .trusted }
+            } else {
+                Button("Return to Restricted Mode") { trust = .restricted; preview = false }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(trustAction ?? "Restricted Mode allows inspection and editing. Trust enables interactive project execution and reviewed project uploads. Trust only a project you have inspected.")
+        }
         .sheet(isPresented: $showCompactChat, onDismiss: openPendingChatDestination) { NavigationStack { chatPane.navigationTitle("AI Chat").toolbar{Button("Done"){showCompactChat=false}} } }
         .sheet(isPresented:$showQuickOpen) { QuickOpenView(paths:orderedPaths,recent:Array(tabs.reversed()).map{relativeName($0)},open:openPath) }
         .preferredColorScheme(editorAppearance=="light" ? .light:editorAppearance=="dark" ? .dark:nil)
         .tint(PocketDevAppearance.accent(workspaceAccent))
         .sheet(isPresented:$showEditorSettings){EditorPreferencesView()}
+        .background(alignment: .topLeading) { zoomKeyboardCommands }
         .sheet(isPresented:$showSnippets,onDismiss:{
             let value=pendingSnippet;pendingSnippet=nil
             if let value,let file=snippetFile,loaded==file,selected==file,!preview,
@@ -246,7 +267,7 @@ struct WorkspaceView: View {
         .sheet(isPresented: $showExecutionBackends, onDismiss: openExecutionBackend) {
             ExecutionBackendsView(file: loaded == selected && !preview ? loaded : nil) { nextExecutionBackend = $0 }
         }
-        .sheet(isPresented: $showGitHubActions) { GitHubActionsView() }
+        .sheet(isPresented: $showGitHubActions) { GitHubActionsView(allowDispatch: trust == .trusted) }
         .sheet(isPresented: $showCodespaces) { GitHubCodespacesView() }
         .sheet(isPresented: $showProjectTasks) {
             WorkspaceTasksView(root: root, save: save, refresh: refresh, openManifest: openFile)
@@ -345,7 +366,7 @@ struct WorkspaceView: View {
     private var workspaceAgentSheets: some View {
         workspaceFileSheets
         .sheet(isPresented:$showAgentTasks){
-            AgentTaskView(root:root,paths:orderedPaths,beforeRun:{save()},afterRun:{refresh();indexRevision=UUID()},applyRepairPlan:applyProjectAgent)
+            AgentTaskView(root:root,paths:orderedPaths,beforeRun:{allow(.runAgentTools) && save()},afterRun:{refresh();indexRevision=UUID()},applyRepairPlan:applyProjectAgent)
         }
         .sheet(isPresented:$showProjectAgent){
             ProjectAgentView(root: root, paths: orderedPaths, apply: applyProjectAgent, applyFileOperation: applyAgentFileOperation)
@@ -354,13 +375,13 @@ struct WorkspaceView: View {
             if let loaded {
                 let snapshot = source
                 CodingAgentView(path:relativeName(loaded),source:snapshot,root:root,availablePaths:orderedPaths,apply: { replacement in
-                    guard self.loaded == loaded, selected == loaded,
-                          (try? AgentProtocol.validateEdit(expected:snapshot,current:source,replacement:replacement)) != nil else { return false }
-                    source = replacement
-                    cursorOffset = 0
-                    editorJump = EditorJump(line:1)
-                    return true
+                    try await applyAgentBufferEdit(file: loaded, expected: snapshot, replacement: replacement)
                 },applyBatch: { plan,snapshots in
+                    try trust.require(.runAgentTools)
+                    let entries = try AgentEditBatch.entries(plan, allowed: snapshots)
+                    for entry in entries {
+                        try await AgentEditSyntax.validate(path: entry.id, replacement: entry.after.replacement)
+                    }
                     guard self.loaded == loaded, selected == loaded,
                           Data(source.utf8) == Data(snapshot.utf8),
                           Data(original.utf8) == Data(snapshot.utf8) else {
@@ -525,10 +546,33 @@ struct WorkspaceView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { refresh() } else { _ = save(); persistSession(); fileRevision = UUID(); indexRevision = UUID() }
         }
+        .environment(\.workspaceScale, interfaceScale)
         .alert("Workspace error", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK") { error = nil }
         } message: { Text(error ?? "") }
     }
+    private var zoomKeyboardCommands: some View {
+        HStack {
+            Button("Zoom In") { changeZoom(1) }.keyboardShortcut("+", modifiers: .command)
+            Button("Zoom Out") { changeZoom(-1) }.keyboardShortcut("-", modifiers: .command)
+            Button("Reset Zoom") { changeZoom(0) }.keyboardShortcut("0", modifiers: .command)
+        }
+        .buttonStyle(.plain)
+        .frame(width: 0, height: 0)
+        .clipped()
+        .opacity(0)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+
+    private func changeZoom(_ direction: Int) {
+        interfacePercent = (direction == 0 ? .standard : interfaceScale.step(direction)).rawValue
+    }
+
+    private func changeEditorFont(_ direction: Int) {
+        editorFontSize = direction == 0 ? 15 : min(24, max(11, editorFontSize + Double(direction)))
+    }
+
     private var explorerColumn: some View {
         HStack(spacing: 0) {
             if horizontalSizeClass != .compact { WorkspaceActivityBar(actions: activityActions) }
@@ -564,7 +608,7 @@ struct WorkspaceView: View {
     }
 
     private func assistantWidth(for width: CGFloat) -> Double? {
-        WorkspaceLayout.assistantWidth(preferred: layout.assistantWidth, detailWidth: Double(width),
+        WorkspaceLayout.assistantWidth(preferred: interfaceScale.points(layout.assistantWidth), detailWidth: Double(width),
                                        compact: horizontalSizeClass == .compact)
     }
 
@@ -573,7 +617,7 @@ struct WorkspaceView: View {
         return HStack(spacing: 0) {
             WorkspaceDivider(axis: .horizontal, title: "Resize AI assistant", onDrag: { translation in
                 if dragStartWidth == nil { dragStartWidth = layout.assistantWidth }
-                layout.assistantWidth = (dragStartWidth ?? layout.assistantWidth) - Double(translation)
+                layout.assistantWidth = (dragStartWidth ?? layout.assistantWidth) - Double(translation) / interfaceScale.factor
                 layout = layout.sanitized
             }, onEnd: {
                 dragStartWidth = nil
@@ -592,7 +636,7 @@ struct WorkspaceView: View {
     }
 
     private func terminalDock(availableHeight: CGFloat) -> some View {
-        let height = WorkspaceLayout.terminalHeight(preferred: layout.terminalHeight,
+        let height = WorkspaceLayout.terminalHeight(preferred: interfaceScale.points(layout.terminalHeight),
                                                     editorColumnHeight: Double(availableHeight),
                                                     compact: horizontalSizeClass == .compact)
         let visible = terminalVisible && (height >= 100 || terminalInputFocused)
@@ -600,7 +644,7 @@ struct WorkspaceView: View {
         return VStack(spacing: 0) {
             WorkspaceDivider(axis: .vertical, title: "Resize terminal", onDrag: { translation in
                 if commandDragStart == nil { commandDragStart = CGFloat(layout.terminalHeight) }
-                layout.terminalHeight = Double((commandDragStart ?? CGFloat(layout.terminalHeight)) - translation)
+                layout.terminalHeight = Double((commandDragStart ?? CGFloat(layout.terminalHeight)) - translation / CGFloat(interfaceScale.factor))
                 layout = layout.sanitized
             }, onEnd: {
                 commandDragStart = nil
@@ -612,7 +656,7 @@ struct WorkspaceView: View {
             })
             terminalToolbar
             CommandPanel(root: root, selectedScript: loaded == selected ? selected : nil, requestedRun: $requestedRun,
-                         beforeRun: { save() }, afterRun: { refresh() }, presented: visible,
+                         beforeRun: { allow(.runProjectCode) && save() }, afterRun: { refresh() }, presented: visible,
                          onInputFocus: { terminalInputFocused = $0 })
         }
         .frame(height: dockHeight)
@@ -628,7 +672,7 @@ struct WorkspaceView: View {
             Text("Terminal").font(.caption.weight(.semibold))
             Spacer()
             Menu {
-                Button("Project Tasks", systemImage: "checklist") { if save() { showProjectTasks = true } }
+                Button("Project Tasks", systemImage: "checklist") { if allow(.runProjectCode), save() { showProjectTasks = true } }
                 Button("Problems and diagnostics", systemImage: "stethoscope") { if save() { showDiagnostics = true } }
                 Button("Build logs", systemImage: "hammer") { showGitHubActions = true }
             } label: {
@@ -637,7 +681,7 @@ struct WorkspaceView: View {
             Button { showCommands = false } label: {
                 Label("Hide terminal", systemImage: "xmark").labelStyle(.iconOnly)
             }
-        }.padding(.horizontal, 10).padding(.vertical, 4)
+        }.padding(.horizontal, interfaceScale.points(10)).padding(.vertical, interfaceScale.points(4))
     }
 
     private var layoutMenu: some View {
@@ -660,7 +704,7 @@ struct WorkspaceView: View {
 
     private func resizeExplorer(_ translation: CGFloat) {
         if explorerDragStart == nil { explorerDragStart = layout.explorerWidth }
-        layout.explorerWidth = (explorerDragStart ?? layout.explorerWidth) + Double(translation)
+        layout.explorerWidth = (explorerDragStart ?? layout.explorerWidth) + Double(translation) / interfaceScale.factor
         layout = layout.sanitized
     }
 
@@ -753,12 +797,12 @@ struct WorkspaceView: View {
                             Button("Code outline") { showOutline = true }.disabled(loaded != selected)
                             Button("AI code completion"){openAICompletion()}.keyboardShortcut(" ",modifiers:[.command,.shift]).disabled(loaded != selected || preview || selected.pathExtension.lowercased()=="wasm")
                             Button("Inspect symbol") { showInspection = true }.disabled(loaded != selected || preview)
-                            Button("Live language intelligence…") { showLiveIntelligence = true }.disabled(loaded != selected || preview || CodeIntelligence.Language.detect(selected) == .plain)
-                            Button("Remote execution…") { showRemote = true }.disabled(loaded != selected || preview || RemoteRunProtocol.Language.detect(relativeName(selected)) == nil)
+                            Button("Live language intelligence…") { if allow(.transferSource) { showLiveIntelligence = true } }.disabled(loaded != selected || preview || CodeIntelligence.Language.detect(selected) == .plain)
+                            Button("Remote execution…") { if allow(.transferSource) { showRemote = true } }.disabled(loaded != selected || preview || RemoteRunProtocol.Language.detect(relativeName(selected)) == nil)
                             Button("Open AI Chat…") { openAssistant() }.keyboardShortcut("i",modifiers:[.command,.shift])
-                            Button("Project Agent — create and edit files"){if save(){showProjectAgent=true}}
-                            Button("AI verification tasks"){if save(){showAgentTasks=true}}
-                            Button("Advanced Coding Agent…") { if saveSplit(){clearSplit();showAgent = true} }.disabled(loaded != selected || preview || selected.pathExtension.lowercased() == "wasm")
+                            Button("Project Agent — create and edit files"){if allow(.runAgentTools), save(){showProjectAgent=true}}
+                            Button("AI verification tasks"){if allow(.runAgentTools), save(){showAgentTasks=true}}
+                            Button("Advanced Coding Agent…") { if allow(.runAgentTools), saveSplit(){clearSplit();showAgent = true} }.disabled(loaded != selected || preview || selected.pathExtension.lowercased() == "wasm")
                             Button("Workspace symbols") { if save() { showSymbols = true } }
                         }
                         Button { _ = save() } label: {
@@ -766,7 +810,7 @@ struct WorkspaceView: View {
                             else { Text("Save") }
                         }.disabled(loaded != selected).keyboardShortcut("s",modifiers:.command)
                         if ["html", "htm"].contains(selected.pathExtension.lowercased()) {
-                            Button { if save() { preview.toggle() } } label: {
+                            Button { if (preview || allow(.runProjectCode)), save() { preview.toggle() } } label: {
                                 if horizontalSizeClass == .compact { Image(systemName:preview ? "chevron.left.forwardslash.chevron.right" : "eye").accessibilityLabel(preview ? "Editor" : "Preview") }
                                 else { Text(preview ? "Editor" : "Preview") }
                             }.disabled(loaded != selected)
@@ -826,7 +870,7 @@ struct WorkspaceView: View {
         case .local:
             if let file = runnableFile { requestFileRun(file) }
         case .remoteWorker:
-            if let loaded, loaded == selected, !preview,
+            if allow(.transferSource), let loaded, loaded == selected, !preview,
                RemoteRunProtocol.Language.detect(relativeName(loaded)) != nil {
                 showRemote = true
             }
@@ -838,7 +882,7 @@ struct WorkspaceView: View {
     }
 
     private func requestFileRun(_ file: URL) {
-        guard file == runnableFile else { return }
+        guard file == runnableFile, allow(.runProjectCode) else { return }
         requestedRun = LocalFileRun(file: file)
         revealTerminal()
     }
@@ -963,6 +1007,11 @@ struct WorkspaceView: View {
         refresh();indexRevision=UUID()
     }
     @MainActor private func applyProjectAgent(_ plan:AgentProjectPlan.Plan,_ snapshots:[AgentContext.Snapshot],_ destinations:[String],_ paths:Set<String>) async throws{
+        try trust.require(.runAgentTools)
+        for change in plan.changes where paths.contains(change.path) {
+            try await AgentEditSyntax.validate(path: change.path, replacement: change.replacement)
+        }
+        try trust.require(.runAgentTools)
         guard save(),let lease=RuntimeGate.shared.acquire() else{throw AgentProjectPlan.Failure(message:"Save editors and stop running programs first.")}
         defer{RuntimeGate.shared.release(lease)}
         let base=root
@@ -978,7 +1027,7 @@ struct WorkspaceView: View {
         refresh();indexRevision=UUID()
     }
     private func openAICompletion(){
-        guard let loaded,loaded==selected,!preview,loaded.pathExtension.lowercased() != "wasm" else{return}
+        guard allow(.transferSource), let loaded,loaded==selected,!preview,loaded.pathExtension.lowercased() != "wasm" else{return}
         let path=relativeName(loaded)
         guard AgentContext.validPath(path) else{error="File is not eligible for AI context.";return}
         do{
@@ -1002,20 +1051,26 @@ struct WorkspaceView: View {
             .init(.backends){showExecutionBackends=true},
             .init(.actions){showGitHubActions=true},
             .init(.codespaces){showCodespaces=true},
-            .init(.tasks){if save(){showProjectTasks=true}},
+            .init(.tasks){if allow(.runProjectCode), save(){showProjectTasks=true}},
             .init(.search){if save(){showSearch=true}},
             .init(.replace){if save(){showWorkspaceReplace=true}},
             .init(.symbols){if save(){showSymbols=true}},
             .init(.terminal){toggleTerminal()},
             .init(.chat){toggleChat()},
-            .init(.agent){if save(){showProjectAgent=true}},
-            .init(.verify){if save(){showAgentTasks=true}},
+            .init(.agent){if allow(.runAgentTools), save(){showProjectAgent=true}},
+            .init(.verify){if allow(.runAgentTools), save(){showAgentTasks=true}},
             .init(.diagnostics){if save(){showDiagnostics=true}},
             .init(.refresh){refresh()},
             .init(.settings){showEditorSettings=true},
             .init(.overview){editorOverview.toggle()},
             .init(.explorer){toggleExplorer()},
-            .init(.focus){selectLayout(layout.mode == .focus ? .custom : .focus)}
+            .init(.focus){selectLayout(layout.mode == .focus ? .custom : .focus)},
+            .init(.zoomIn) { changeZoom(1) },
+            .init(.zoomOut) { changeZoom(-1) },
+            .init(.zoomReset) { changeZoom(0) },
+            .init(.editorFontLarger) { changeEditorFont(1) },
+            .init(.editorFontSmaller) { changeEditorFont(-1) },
+            .init(.editorFontReset) { changeEditorFont(0) }
         ]
         #if NATIVE_GIT
         items.append(.init(.git){if save(){showGit=true}})
@@ -1096,19 +1151,40 @@ struct WorkspaceView: View {
     }
     private var workspaceURLPathPrefix: String { root.path + "/" }
     private var chatPane:some View {
-        WorkspaceChatView(projectName:projectName,session:$chatSession,root:root,availablePaths:orderedPaths,path:loaded.map{relativeName($0)},source:loaded != nil && loaded==selected && !preview && loaded?.pathExtension.lowercased() != "wasm" ? source:nil,
+        WorkspaceChatView(projectName:projectName,session:$chatSession,root:root,
+                          allowWorkspaceContext: trust == .trusted, availablePaths:orderedPaths,
+                          path:loaded.map{relativeName($0)},
+                          source:loaded != nil && loaded==selected && !preview && loaded?.pathExtension.lowercased() != "wasm" ? source:nil,
                           apply:{path,before,replacement in
-            guard let loaded,selected==loaded,loaded.pathExtension.lowercased() != "wasm",relativeName(loaded)==path,
-                  (try? AgentProtocol.validateEdit(expected:before,current:source,replacement:replacement,path:path)) != nil else {return false}
-            source=replacement;editorJump=EditorJump(line:1);cursorOffset=0;return true
-        },projectAgent: { openChatDestination(.project) },
+            guard let loaded, relativeName(loaded) == path else { throw AgentProtocol.Failure.stale }
+            try await applyAgentBufferEdit(file: loaded, expected: before, replacement: replacement)
+        }, undo: { path, expected, original in
+            guard let loaded, loaded == selected, relativeName(loaded) == path, !preview,
+                  Data(source.utf8) == Data(expected.utf8) else { throw AgentProtocol.Failure.stale }
+            source = original
+            editorJump = EditorJump(line: 1)
+            cursorOffset = 0
+        }, projectAgent: { openChatDestination(.project) },
                           advanced: { openChatDestination(.advanced) },
                           close: { showChat = false; showCompactChat = false })
     }
+    @MainActor private func applyAgentBufferEdit(file: URL, expected: String, replacement: String) async throws {
+        try trust.require(.runAgentTools)
+        guard loaded == file, selected == file, !preview else { throw AgentProtocol.Failure.stale }
+        try AgentProtocol.validateEdit(expected: expected, current: source, replacement: replacement, path: relativeName(file))
+        try await AgentEditSyntax.validate(path: relativeName(file), replacement: replacement)
+        try trust.require(.runAgentTools)
+        guard loaded == file, selected == file, !preview else { throw AgentProtocol.Failure.stale }
+        try AgentProtocol.validateEdit(expected: expected, current: source, replacement: replacement, path: relativeName(file))
+        source = replacement
+        editorJump = EditorJump(line: 1)
+        cursorOffset = 0
+    }
+
     private enum ChatDestination { case project, advanced }
 
     private func openChatDestination(_ destination: ChatDestination) {
-        guard save() else { return }
+        guard allow(.runAgentTools), save() else { return }
         pendingChatDestination = destination
         if showCompactChat { showCompactChat = false }
         else { openPendingChatDestination() }
@@ -1144,6 +1220,17 @@ struct WorkspaceView: View {
         tabs.removeAll{$0==file}
         if selected==file {selected=tabs.isEmpty ? nil:tabs[min(index,tabs.count-1)]}
     }
+    private func allow(_ operation: WorkspaceTrust.Operation) -> Bool {
+        do {
+            try trust.require(operation)
+            return true
+        } catch {
+            trustAction = "Inspect the project before trusting it. If you trust it, retry your action after confirming."
+            showTrust = true
+            return false
+        }
+    }
+
     private func prepareCreate(_ parent:String,_ folder:Bool) {
         createParent=parent
         name=""
@@ -1204,6 +1291,7 @@ struct WorkspaceView: View {
         }catch{self.error=error.localizedDescription}
     }
     private func applyAgentFileOperation(_ action: AgentFileOperation.Action, _ snapshot: AgentContext.Snapshot) throws {
+        try trust.require(.runAgentTools)
         try mutateWorkspace {
             let original = root.appendingPathComponent(snapshot.path)
             if let target = try AgentFileOperation.apply(action, snapshot: snapshot, root: root, trashStorage: {

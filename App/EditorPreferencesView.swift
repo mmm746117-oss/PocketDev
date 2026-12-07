@@ -17,6 +17,9 @@ struct EditorPreferencesView:View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("editorAppearance") private var appearance="system"
     @AppStorage("workspaceAccent") private var accent="system"
+    @AppStorage("workspaceInterfaceScale") private var interfacePercent = 100
+    @AppStorage("assistantFontSize") private var assistantFontSize = 15.0
+    @AppStorage("terminalFontSize") private var terminalFontSize = 13.0
     @AppStorage("editorFontSize") private var fontSize=15.0
     @AppStorage("editorWrap") private var wrap=true
     @AppStorage("editorLineNumbers") private var lineNumbers=true
@@ -35,6 +38,17 @@ struct EditorPreferencesView:View {
                     Text("System").tag("system")
                     Text("Light").tag("light")
                     Text("Dark").tag("dark")
+                }
+                Section("Interface") {
+                    Picker("Interface zoom", selection: $interfacePercent) {
+                        ForEach(WorkspaceScale.allCases) { scale in
+                            Text("\(scale.rawValue)% · \(scale.label)").tag(scale.rawValue)
+                        }
+                    }
+                    LabeledContent("AI text size", value: String(Int(assistantFontSize)))
+                    Slider(value: $assistantFontSize, in: 12...24, step: 1)
+                    LabeledContent("Terminal text size", value: String(Int(terminalFontSize)))
+                    Slider(value: $terminalFontSize, in: 11...24, step: 1)
                 }
                 Section("Theme") {
                     Picker("Accent color", selection:$accent) {
@@ -89,7 +103,7 @@ struct EditorPreferencesView:View {
                         (Text("    print(") + Text("\"Hello, PocketDev\"").foregroundColor(Color(uiColor:theme.textColor(for:"string") ?? theme.textColor)) + Text(")"))
                     }.font(.system(size:CGFloat(fontSize),design:.monospaced))
                 }
-                Button("Restore defaults"){appearance="system";accent="system";fontSize=15;wrap=true;lineNumbers=true;pageGuide=false;indent=4;keys=true;overview=false;palette="default";keyword="";string="";comment=""}
+                Button("Restore defaults"){interfacePercent=100;assistantFontSize=15;terminalFontSize=13;appearance="system";accent="system";fontSize=15;wrap=true;lineNumbers=true;pageGuide=false;indent=4;keys=true;overview=false;palette="default";keyword="";string="";comment=""}
             }.navigationTitle("Appearance & Editor").toolbar{Button("Done"){dismiss()}}
         }.preferredColorScheme(appearance=="light" ? .light:appearance=="dark" ? .dark:nil)
             .tint(PocketDevAppearance.accent(accent))

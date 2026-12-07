@@ -5,8 +5,8 @@ struct CodingAgentView: View {
     let source: String
     let root: URL
     let availablePaths: [String]
-    let apply: (String) -> Bool
-    let applyBatch: (AgentEditBatch.Plan,[AgentContext.Snapshot]) throws -> Void
+    let apply: (String) async throws -> Void
+    let applyBatch: (AgentEditBatch.Plan,[AgentContext.Snapshot]) async throws -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var provider = AgentProtocol.Provider.compatible
     @State private var endpoint = AgentProtocol.Provider.compatible.defaultEndpoint
@@ -43,6 +43,8 @@ struct CodingAgentView: View {
     @State private var confirmDiagnostics = false
     private var eligiblePaths: [String] { Array(availablePaths.lazy.filter { $0 != path && AgentContext.validPath($0) }.prefix(512)) }
     private var contextBytes: Int { referenceFiles.reduce(includeFile ? source.utf8.count : 0) { $0 + $1.text.utf8.count } }
+    @State private var validatingEdit = false
+
     var body: some View {
         NavigationStack {
             Form {
@@ -170,10 +172,7 @@ struct CodingAgentView: View {
                         }
                         Toggle("Approve writing all reviewed changes to disk",isOn:$batchApproved)
                         Button("Apply reviewed batch",role:.destructive) {
-                            do {
-                                try applyBatch(plan,batchAllowed)
-                                dismiss()
-                            } catch { response = error.localizedDescription; batchApproved = false }
+                            validateAndApply { try await applyBatch(plan, batchAllowed) }
                         }.disabled(!batchApproved || !allReviewed(plan) || busy || runningDiagnostics)
                         Text("Active editor must already be saved. All supplied snapshots are rechecked, each file is written atomically, and ordinary failures trigger best-effort rollback. Not crash-atomic; commit or back up important work first.").font(.caption).foregroundStyle(.secondary)
                     }
@@ -187,22 +186,39 @@ struct CodingAgentView: View {
                         if showFull { Text(proposed.replacement.isEmpty ? "(empty file)" : proposed.replacement).font(.caption.monospaced()).textSelection(.enabled) }
                         Toggle("I reviewed the complete replacement",isOn:$approve)
                         Button("Apply to editor (not saved yet)") {
-                            if apply(proposed.replacement) { dismiss() }
-                            else { response = "Editor changed; reopen agent to retry."; self.proposed = nil; approve = false }
+                            validateAndApply { try await apply(proposed.replacement) }
                         }.disabled(!approve || !showFull || busy || Data(source.utf8) == Data(proposed.replacement.utf8))
                     }
                 }
             }
+            .disabled(validatingEdit)
+            .overlay { if validatingEdit { ProgressView("Validating edit…").padding().background(.regularMaterial) } }
             .navigationTitle("Coding Agent")
-            .toolbar { Button("Done") { task?.cancel(); dismiss() }.disabled(runningDiagnostics) }
+            .toolbar { Button("Done") { task?.cancel(); dismiss() }.disabled(runningDiagnostics || validatingEdit) }
             .confirmationDialog("Run disposable offline runtime tests?",isPresented:$confirmDiagnostics,titleVisibility:.visible) {
                 Button("Run offline tests") { runDiagnostics() }
                 Button("Cancel",role:.cancel) {}
             }
             .onDisappear { task?.cancel(); key = ""; history = []; referenceFiles = [] }
-            .interactiveDismissDisabled(busy || runningDiagnostics)
+            .interactiveDismissDisabled(busy || runningDiagnostics || validatingEdit)
         }
     }
+    private func validateAndApply(_ action: @escaping @MainActor () async throws -> Void) {
+        guard !validatingEdit else { return }
+        validatingEdit = true
+        Task { @MainActor in
+            defer { validatingEdit = false }
+            do {
+                try await action()
+                dismiss()
+            } catch {
+                response = error.localizedDescription
+                approve = false
+                batchApproved = false
+            }
+        }
+    }
+
     private func allReviewed(_ plan:AgentEditBatch.Plan) -> Bool {
         guard let entries = try? AgentEditBatch.entries(plan,allowed:batchAllowed), !entries.isEmpty else { return false }
         return entries.allSatisfy { reviewed.contains($0.id) }

@@ -17,6 +17,8 @@ struct WorkspaceExplorerView:View {
     let create:(String,Bool)->Void
     let relocate: (WorkspaceFiles.Entry, WorkspaceEntryAction) -> Void
     let remove:(WorkspaceFiles.Entry)->Void
+    @Environment(\.workspaceScale) private var scale
+    @ScaledMetric(relativeTo: .caption) private var labelSize = 12.0
     @State private var expanded:Set<String>=[]
     @State private var filter=""
     private var rows:[WorkspaceFiles.Entry] {
@@ -38,7 +40,7 @@ struct WorkspaceExplorerView:View {
                     Button("Expand all folders"){ expanded = tree.folders }
                     Button("Collapse all folders"){ expanded=[] }
                 } label:{Image(systemName:"ellipsis.circle").accessibilityLabel("Explorer actions")}
-            }.font(.caption).padding(10)
+            }.font(.system(size: scale.points(labelSize))).padding(scale.points(10))
             Divider()
             List {
                 if limited { Text("Explorer limited to 20,000 entries / 64 levels.").font(.caption).foregroundStyle(.secondary) }
@@ -57,15 +59,15 @@ struct WorkspaceExplorerView:View {
                             select(item.path)
                         }
                     } label:{
-                        HStack(spacing:5) {
+                        HStack(spacing:scale.points(5)) {
                             if item.directory { Image(systemName:expanded.contains(item.path) ? "chevron.down":"chevron.right").font(.system(size:9)).frame(width:12) }
                             else { Color.clear.frame(width:12,height:1) }
                             Image(systemName:item.directory ? "folder.fill":icon(item.name)).foregroundStyle(item.directory ? Color.accentColor:Color.secondary)
                             Text(filter.isEmpty ? item.name:item.path).lineLimit(1).truncationMode(.middle)
                             Spacer(minLength:0)
                         }.padding(.leading,filter.isEmpty ? CGFloat(min(12,item.path.filter{$0=="/"}.count))*10:0)
-                        .font(.subheadline)
-                        .frame(minHeight:44)
+                        .font(.system(size: scale.points(labelSize + 2)))
+                        .frame(minHeight: scale.target(40))
                         .contentShape(Rectangle())
                     }.buttonStyle(.plain)
                     .listRowInsets(EdgeInsets(top:0,leading:10,bottom:0,trailing:8))
@@ -121,6 +123,8 @@ struct WorkspaceExplorerView:View {
 }
 
 struct WorkspaceTabsView:View {
+    @Environment(\.workspaceScale) private var scale
+    @ScaledMetric(relativeTo: .caption) private var labelSize = 12.0
     let tabs:[URL]
     let selected:URL?
     let dirty:Bool
@@ -136,7 +140,7 @@ struct WorkspaceTabsView:View {
                                 HStack(spacing:5){Image(systemName:"doc.text");Text(file.lastPathComponent).lineLimit(1);if dirty && selected==file{Circle().frame(width:6,height:6)}}
                             }.buttonStyle(.plain)
                             Button {close(file)} label:{Image(systemName:"xmark").font(.caption2).padding(5)}.buttonStyle(.plain).accessibilityLabel("Close "+file.lastPathComponent)
-                        }.font(.caption).padding(8).background(selected==file ? Color.accentColor.opacity(0.17):Color.secondary.opacity(0.07)).id(file)
+                        }.font(.system(size: scale.points(labelSize))).padding(.horizontal, scale.points(8)).frame(minHeight: scale.target(38)).background(selected==file ? Color.accentColor.opacity(0.17):Color.secondary.opacity(0.07)).id(file)
                     }
                 }
             }.frame(height:44).onChange(of:selected,initial:true){_,value in if let value{proxy.scrollTo(value,anchor:.center)}}
