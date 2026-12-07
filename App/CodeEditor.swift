@@ -105,6 +105,7 @@ struct CodeEditor: UIViewRepresentable {
         let container = CompletionHost()
         container.clipsToBounds = true
         let view = CompletionTextView(frame: .zero)
+        view.accessibilityIdentifier = "workspace.code-editor"
         let theme=makeTheme()
         context.coordinator.appliedThemeKey=themeKey
         if let grammar {
@@ -347,6 +348,7 @@ struct BasicCodeEditor: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
+        view.accessibilityIdentifier = "workspace.code-editor"
         view.font = .monospacedSystemFont(ofSize: CGFloat(max(11,min(24,fontSize))), weight: .regular)
         view.backgroundColor = .systemBackground
         view.textColor = .label

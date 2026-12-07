@@ -37,9 +37,10 @@ struct CommandPanel: View {
     @State private var transcript = "Local utilities — type help. Select a runtime from the menu."
     let root: URL
     let selectedScript: URL?
+    @Binding var requestedRun: LocalFileRun?
     let beforeRun: () -> Bool
     let afterRun: () -> Void
-    init(root: URL, selectedScript: URL? = nil, beforeRun: @escaping () -> Bool, afterRun: @escaping () -> Void) {
+    init(root: URL, selectedScript: URL? = nil, requestedRun: Binding<LocalFileRun?> = .constant(nil), beforeRun: @escaping () -> Bool, afterRun: @escaping () -> Void) {
         _engine = State(initialValue: CommandSession(root: root))
         _javascript = State(initialValue: JavaScriptRuntime(root: root))
         #if NATIVE_SHELL
@@ -47,6 +48,7 @@ struct CommandPanel: View {
         #endif
         self.root = root
         self.selectedScript = selectedScript
+        _requestedRun = requestedRun
         self.beforeRun = beforeRun
         self.afterRun = afterRun
     }
@@ -120,10 +122,11 @@ struct CommandPanel: View {
                     }
                     #endif
                 } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("Terminal options") }
+                    .accessibilityIdentifier("terminal.options")
             }.font(.caption)
             }
             if terminalRenderer { TerminalOutput(transcript: transcript, onInput: terminalInput) }
-            else { ScrollView { Text(transcript).font(.system(.footnote, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) } }
+            else { ScrollView { Text(transcript).font(.system(.footnote, design: .monospaced)).textSelection(.enabled).accessibilityIdentifier("terminal.transcript").frame(maxWidth: .infinity, alignment: .leading) } }
             HStack {
                 TextField(canSendInput ? "Enter response" : "Command", text: $input).font(.system(.body, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never).focused($commandFocused).onSubmit(execute)
                 if horizontalSizeClass == .compact {
@@ -144,6 +147,15 @@ struct CommandPanel: View {
                 #endif
             }
         }.padding(8).frame(maxHeight: .infinity)
+        .onChange(of: requestedRun, initial: true) { _, request in
+            guard let request else { return }
+            requestedRun = nil
+            if running {
+                transcript = String((transcript + "\nA command is already running. Run the file again when it finishes.\n").suffix(65536))
+            } else {
+                runRequestedFile(request)
+            }
+        }
         .onChange(of: runtimeTitle) { _, title in
             historyIndex = history.count
             draft = ""
@@ -224,6 +236,25 @@ struct CommandPanel: View {
         }
         #endif
     }
+    private func runRequestedFile(_ request: LocalFileRun) {
+        switch request.runtime(selected: selectedScript, pythonAvailable: WorkspaceTaskRunner.pythonAvailable) {
+        case .javaScript:
+            useJavaScript = true
+            #if NATIVE_PYTHON
+            usePython = false
+            #endif
+            runJavaScriptFile(request.file)
+        case .python:
+            #if NATIVE_PYTHON
+            useJavaScript = false
+            usePython = true
+            runScript(request.file)
+            #endif
+        case nil:
+            transcript = String((transcript + "\nThe selected file or its runtime is no longer available.\n").suffix(65536))
+        }
+    }
+
     private var runtimeTitle: String {
         if useJavaScript { return "JavaScript REPL" }
         #if NATIVE_PYTHON
@@ -331,6 +362,7 @@ struct CommandPanel: View {
             let full = file.resolvingSymlinksInPath().standardizedFileURL.path
             guard full.hasPrefix(base) else { return }
             let args = javaScriptArguments.isEmpty ? [] : javaScriptArguments.components(separatedBy:"\n")
+            transcript += "\n$ js " + file.lastPathComponent + "\n"
             runJavaScript(source, fresh:true, entryPath:String(full.dropFirst(base.count)), arguments:args)
         } catch { transcript += "\n" + error.localizedDescription }
     }

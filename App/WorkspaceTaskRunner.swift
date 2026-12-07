@@ -2,14 +2,14 @@ import Foundation
 
 /// Executes only the fixed operations shared by project tasks and reviewed AI tasks.
 enum WorkspaceTaskRunner {
-    static var pythonAvailable: Bool {
+    static let pythonAvailable: Bool = {
         #if NATIVE_PYTHON
         if let library = Bundle.main.resourceURL?.appendingPathComponent("python3.13") {
             return FileManager.default.fileExists(atPath: library.path)
         }
         #endif
         return false
-    }
+    }()
 
     @MainActor
     static func run(_ step: AgentTasks.Step, source: String, root: URL,

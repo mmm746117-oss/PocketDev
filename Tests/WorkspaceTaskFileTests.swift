@@ -17,6 +17,25 @@ final class WorkspaceTaskFileTests: XCTestCase {
         XCTAssertThrowsError(try WorkspaceTaskFile.parse(#"{"version":1,"tasks":[{"id":"task","name":"A","kind":"check_python","path":"app.py"},{"id":"TASK","name":"B","kind":"run_python","path":"app.py"}]}"#))
     }
 
+    func testStarterCreatesAnExecutableValidationTaskAndPreservesExistingFile() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        XCTAssertThrowsError(try WorkspaceTaskFile.load(root: root)) { error in
+            guard case WorkspaceTaskFile.Failure.missing = error else {
+                return XCTFail("Expected a missing task file")
+            }
+        }
+        let file = try WorkspaceTaskFile.createStarter(root: root)
+        let catalog = try WorkspaceTaskFile.load(root: root)
+        let task = try XCTUnwrap(catalog.tasks.first)
+        let review = try WorkspaceTaskFile.review(task, catalog: catalog, root: root)
+        XCTAssertTrue(AgentTasks.validateJSON(task.step, source: review.source).passed)
+        XCTAssertThrowsError(try WorkspaceTaskFile.createStarter(root: root))
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), catalog.source)
+    }
+
     func testSavedReviewRejectsManifestAndDiskChanges() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

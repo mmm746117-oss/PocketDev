@@ -22,7 +22,7 @@ enum WorkspaceTaskFile {
     }
 
     enum Failure: LocalizedError {
-        case invalid, stale, unavailable, busy
+        case invalid, stale, unavailable, busy, missing
 
         var errorDescription: String? {
             switch self {
@@ -30,6 +30,7 @@ enum WorkspaceTaskFile {
             case .stale: return "The task file or entry file changed after review. Reload tasks and review again."
             case .unavailable: return "This build does not have the runtime required for this task."
             case .busy: return "Another runtime is busy. The task did not run."
+            case .missing: return "This project does not have a task file yet."
             }
         }
     }
@@ -58,8 +59,33 @@ enum WorkspaceTaskFile {
     }
 
     static func load(root: URL) throws -> Catalog {
+        let file = root.appendingPathComponent(path)
+        if !FileManager.default.fileExists(atPath: file.path),
+           (try? file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true {
+            throw Failure.missing
+        }
         let source = try AgentContext.read(root: root, path: path).text
         return Catalog(source: source, tasks: try parse(source))
+    }
+
+    static func createStarter(root: URL) throws -> URL {
+        let file = root.appendingPathComponent(path)
+        let source = """
+        {
+          "version": 1,
+          "tasks": [
+            {
+              "id": "check-task-file",
+              "name": "Check task file syntax",
+              "kind": "validate_json",
+              "path": "\(path)"
+            }
+          ]
+        }
+
+        """
+        try Data(source.utf8).write(to: file, options: .withoutOverwriting)
+        return file
     }
 
     static func review(_ task: Definition, catalog: Catalog, root: URL) throws -> Reviewed {

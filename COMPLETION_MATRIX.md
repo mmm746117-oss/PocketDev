@@ -29,3 +29,7 @@ Build #52 (74f7435) passed integrated CI, including the native iOS Release build
 2. Establish portable task and backend contracts; integrate GitHub Actions against real authorized test workflows, then qualify supported interactive Codespaces and trusted-host sessions.
 3. Qualify local inference and Windows interoperability against real runtimes and hardware; expand DAP, LSP and extensions under explicit trust boundaries.
 4. Run end-to-end self-development and release acceptance, including recovery, accessibility, signed delivery and measured performance.
+
+## User experience gate
+
+See [UX_EVALUATION.md](UX_EVALUATION.md) for the milestone evidence, competitor patterns and prioritized UX issues. Local tests cover direct execution routing, privacy-safe diagnostic serialization and the task starter. iPhone/iPad UI automation, accessibility audit execution, observed human outcomes and physical performance measurements are still pending. Keep the existing feature and release gates.

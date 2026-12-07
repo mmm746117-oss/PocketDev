@@ -4,9 +4,11 @@ struct WorkspaceTasksView: View {
     let root: URL
     let save: () -> Bool
     let refresh: () -> Void
+    let openManifest: (URL) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var catalog: WorkspaceTaskFile.Catalog?
+    @State private var missingManifest = false
     @State private var reviewed: WorkspaceTaskFile.Reviewed?
     @State private var confirmation = false
     @State private var running = false
@@ -40,12 +42,33 @@ struct WorkspaceTasksView: View {
     private var taskList: some View {
         List {
             if let catalog { taskSection(catalog) }
+            if missingManifest { starterSection }
             if running || preparing { ProgressView(running ? "Running task…" : "Reading task files…") }
             #if NATIVE_PYTHON
             if pythonActive { Button("Request Python interrupt", role: .cancel) { PDRequestPythonStop() } }
             #endif
             if let result { resultSection(result) }
             if !status.isEmpty { Text(status).font(.caption).textSelection(.enabled) }
+        }
+    }
+
+    private var starterSection: some View {
+        Section("Get started") {
+            Text("Keep repeatable checks and runs in a task file at the project root.")
+            Button("Create task file") { createStarter() }
+                .accessibilityIdentifier("tasks.create-starter")
+        }
+    }
+
+    private func createStarter() {
+        guard save() else { return }
+        do {
+            let file = try WorkspaceTaskFile.createStarter(root: root)
+            refresh()
+            dismiss()
+            openManifest(file)
+        } catch {
+            status = error.localizedDescription
         }
     }
 
@@ -92,10 +115,13 @@ struct WorkspaceTasksView: View {
     private func loadCatalog() async {
         let base = root
         catalog = nil
+        missingManifest = false
         status = ""
         do {
             let loaded = try await Task.detached(priority: .utility) { try WorkspaceTaskFile.load(root: base) }.value
             if !Task.isCancelled { catalog = loaded }
+        } catch WorkspaceTaskFile.Failure.missing {
+            if !Task.isCancelled { missingManifest = true }
         } catch {
             if !Task.isCancelled {
                 status = "Could not load " + WorkspaceTaskFile.path + ". " + error.localizedDescription

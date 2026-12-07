@@ -87,6 +87,7 @@ struct WorkspaceView: View {
     @State private var error: String?
     @State private var preview = false
     @State private var showCommands = false
+    @State private var requestedRun: LocalFileRun?
     @State private var commandDragStart:CGFloat?
     @State private var showDiagnostics = false
     @State private var showOutline = false
@@ -142,7 +143,7 @@ struct WorkspaceView: View {
             .navigationTitle(projectName)
             .toolbar {
                 Button { prepareCreate("",false) } label: { Image(systemName: "plus").accessibilityLabel("New file") }
-                Button { showPalette=true } label: { Image(systemName:"command").accessibilityLabel("Command Palette") }.keyboardShortcut("p",modifiers:[.command,.shift])
+                Button { showPalette=true } label: { Image(systemName:"command").accessibilityLabel("Command Palette") }.accessibilityIdentifier("workspace.command-palette").keyboardShortcut("p",modifiers:[.command,.shift])
                 Menu {
                     Button("Switch project",systemImage:"folder"){showProjects=true}
                     Button("Import file",systemImage:"square.and.arrow.down"){showImport=true}
@@ -169,7 +170,7 @@ struct WorkspaceView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 HStack {
-                    Button("New file") { prepareCreate("",false) }
+                    Button("New file") { prepareCreate("",false) }.accessibilityIdentifier("workspace.new-file")
                     Button("New folder") { prepareCreate("",true) }
                     Spacer()
                     Button { refresh() } label: { Image(systemName: "arrow.clockwise") }
@@ -228,7 +229,7 @@ struct WorkspaceView: View {
             Button("Cancel",role:.cancel){}
         }
         .sheet(isPresented: $showProjectTasks) {
-            WorkspaceTasksView(root: root, save: save, refresh: refresh)
+            WorkspaceTasksView(root: root, save: save, refresh: refresh, openManifest: openFile)
         }
         .sheet(isPresented: $showTrash) {
             if let trashStorage {
@@ -258,12 +259,17 @@ struct WorkspaceView: View {
                         }.onEnded{_ in commandDragStart=nil})
                         .accessibilityLabel("Resize terminal")
                     HStack { Text("Terminal").font(.caption); Spacer(); Button("Small") { commandHeight = 200 }; Button("Large") { commandHeight = 380 }; Button("Close") { showCommands = false } }.padding(8)
-                    CommandPanel(root: root, selectedScript: loaded == selected ? selected : nil, beforeRun: { save() }, afterRun: { refresh() })
+                    CommandPanel(root: root, selectedScript: loaded == selected ? selected : nil, requestedRun: $requestedRun, beforeRun: { save() }, afterRun: { refresh() })
                 }.frame(height: horizontalSizeClass == .compact ? min(commandHeight, 220) : commandHeight).background(.regularMaterial)
             }
         }
+        .onChange(of: showCommands) { _, visible in
+            if !visible { requestedRun = nil }
+        }
         .alert(createFolderMode ? "New folder":"New file", isPresented: $showCreate) {
-            TextField("src/main.py", text: $name)
+            TextField(createFolderMode ? "src" : "main.js", text: $name)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .accessibilityIdentifier("workspace.new-path")
             Button("Create") { create() }
             Button("Cancel", role: .cancel) {}
         }
@@ -475,6 +481,7 @@ struct WorkspaceView: View {
                     HStack {
                         Text(selected.lastPathComponent + (source != original ? " •" : "")).font(.headline).lineLimit(1).truncationMode(.middle)
                         Spacer()
+                        if let file = runnableFile { runFileButton(file) }
                         Button(action:toggleChat) {Image(systemName:"bubble.left.and.bubble.right").accessibilityLabel("AI Chat")}.keyboardShortcut("i",modifiers:[.command,.shift])
                         Button{openFind()}label:{Image(systemName:"magnifyingglass").accessibilityLabel("Find and replace")}.keyboardShortcut("f",modifiers:.command).disabled(loaded != selected || selected.pathExtension.lowercased()=="wasm")
                         Menu("Editor") {
@@ -543,6 +550,31 @@ struct WorkspaceView: View {
             }
         }
     }
+    private var runnableFile: URL? {
+        guard !preview, let file = loaded, file == selected,
+              LocalFileRun.Runtime.resolve(file, pythonAvailable: WorkspaceTaskRunner.pythonAvailable) != nil else { return nil }
+        return file
+    }
+
+    private func runFileButton(_ file: URL) -> some View {
+        Button {
+            requestFileRun(file)
+        } label: {
+            Label("Run file locally", systemImage: "play.fill")
+                .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("Run file locally")
+        .accessibilityHint("Saves the file and opens terminal output")
+        .accessibilityIdentifier("editor.run-local")
+        .keyboardShortcut(.return, modifiers: .command)
+    }
+
+    private func requestFileRun(_ file: URL) {
+        guard file == runnableFile else { return }
+        requestedRun = LocalFileRun(file: file)
+        showCommands = true
+    }
+
     @ViewBuilder private func primaryEditor(_ selected:URL)->some View {
         VStack(spacing:0){
             HStack(spacing:0){
@@ -699,6 +731,9 @@ struct WorkspaceView: View {
         #if NATIVE_GIT
         items.append(.init("Source Control","arrow.triangle.branch"){if save(){showGit=true}})
         #endif
+        if let file = runnableFile {
+            items.append(.init("Run file locally", "play.fill", "⌘↩") { requestFileRun(file) })
+        }
         if loaded != nil {
             items.append(.init("Insert snippet","text.badge.plus"){openSnippets()})
             if loaded?.pathExtension.lowercased()=="json"{items.append(.init("Format JSON","curlybraces"){openJSONFormat()})}

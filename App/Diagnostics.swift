@@ -1,23 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct DiagnosticResult: Codable, Identifiable {
-    var id = UUID()
-    let name: String
-    let outcome: String
-    let detail: String
-    let milliseconds: Double
-}
-
-struct DiagnosticReport: Codable {
-    let version: String
-    let build: String
-    let revision: String
-    let osVersion: String
-    let date: Date
-    let results: [DiagnosticResult]
-}
-
 enum DiagnosticSuite {
     static func check(_ name: String, _ body: () async throws -> String) async -> DiagnosticResult {
         let start = Date()
@@ -502,6 +485,10 @@ struct DiagnosticsView: View {
     @State private var exporting = false
     @State private var document = DiagnosticDocument(data: Data())
     @State private var error: String?
+    @State private var feedback = UXFeedback()
+    @State private var showFeedback = false
+    @State private var confirmDetailedExport = false
+    @State private var exportName = "PocketDev-diagnostics-summary"
     var body: some View {
         NavigationStack {
             List {
@@ -521,7 +508,7 @@ struct DiagnosticsView: View {
                             results = await DiagnosticSuite.run()
                             busy = false
                         }
-                    }.disabled(busy)
+                    }.accessibilityIdentifier("diagnostics.run-offline").disabled(busy)
                     if busy { ProgressView("Running native tests…") }
                     Text("Online tests clone a public sample into temporary storage. No push or credentials.") .font(.caption)
                     Text("Uses disposable files. Manual UI and interactive input checks are not included.")
@@ -540,23 +527,61 @@ struct DiagnosticsView: View {
                         }
                     }
                 }
-                Button("Export JSON report") {
-                    do {
-                        let encoder = JSONEncoder()
-                        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                        encoder.dateEncodingStrategy = .iso8601
-                        document = DiagnosticDocument(data: try encoder.encode(DiagnosticReport(version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown", build: Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "unknown", revision: Bundle.main.object(forInfoDictionaryKey:"PocketDevRevision") as? String ?? "unknown", osVersion: ProcessInfo.processInfo.operatingSystemVersionString, date: Date(), results: results)))
-                        exporting = true
-                    } catch { self.error = error.localizedDescription }
-                }.disabled(busy || results.isEmpty)
+                exportSection
                 if let error { Text(error).foregroundStyle(.red) }
             }
             .navigationTitle("Diagnostics")
             .toolbar { Button("Done") { dismiss() }.disabled(busy) }
             .interactiveDismissDisabled(busy)
-            .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: "PocketDev-diagnostics") { result in
+            .confirmationDialog("Export diagnostic details?", isPresented: $confirmDetailedExport, titleVisibility: .visible) {
+                Button("Export with details") { export(detailed: true) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Details may include file paths, test output or error messages. Review the saved report before sharing it.")
+            }
+            .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: exportName) { result in
                 if case .failure(let failure) = result { error = failure.localizedDescription }
             }
+        }
+    }
+    private var exportSection: some View {
+        Section("Export and feedback") {
+            DisclosureGroup("Optional feedback", isExpanded: $showFeedback) {
+                Picker("Workflow", selection: $feedback.workflow) {
+                    ForEach(UXFeedback.Workflow.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                Picker("Result", selection: $feedback.result) {
+                    ForEach(UXFeedback.Result.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                Picker("Main difficulty", selection: $feedback.difficulty) {
+                    ForEach(UXFeedback.Difficulty.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+            }.disabled(busy)
+            Button("Export summary") { export(detailed: false) }
+                .accessibilityIdentifier("diagnostics.export-summary")
+                .disabled(busy || (results.isEmpty && feedback.isEmpty))
+            Text("Saves build information, test names, outcomes, timings, and your optional feedback to a file you choose.")
+                .font(.caption)
+            Button("Export with details…") { confirmDetailedExport = true }
+                .disabled(busy || results.isEmpty)
+        }
+    }
+
+    private func export(detailed: Bool) {
+        do {
+            let report = DiagnosticReport(
+                version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
+                build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown",
+                revision: Bundle.main.object(forInfoDictionaryKey: "PocketDevRevision") as? String ?? "unknown",
+                osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
+                date: Date(),
+                results: results
+            )
+            document = DiagnosticDocument(data: try report.export(detailed: detailed, feedback: feedback))
+            exportName = detailed ? "PocketDev-diagnostics" : "PocketDev-diagnostics-summary"
+            exporting = true
+        } catch {
+            self.error = error.localizedDescription
         }
     }
 }
