@@ -186,6 +186,14 @@ struct GitHubRunView: View {
     @State private var confirmCancel = false
     @State private var exporting = false
     @State private var archive = GitHubArchiveDocument(data: Data())
+    @State private var log: JobLog?
+
+    private struct JobLog: Identifiable {
+        let id: Int
+        let title: String
+        let text: String
+        let truncated: Bool
+    }
 
     private var run: GitHubActionsProtocol.Run { current ?? initial }
 
@@ -208,6 +216,7 @@ struct GitHubRunView: View {
             Button("Cancel GitHub run", role: .destructive) { cancel() }
             Button("Keep running", role: .cancel) {}
         } message: { Text(repository.name + " · #\(run.runNumber)") }
+        .sheet(item: $log) { log in jobLogSheet(log) }
         .fileExporter(isPresented: $exporting, document: archive, contentType: .zip,
                       defaultFilename: "GitHub-run-\(run.runNumber)-artifact") { result in
             archive = GitHubArchiveDocument(data: Data())
@@ -230,7 +239,12 @@ struct GitHubRunView: View {
     private var jobSection: some View {
         Section("Jobs (up to 50)") {
             ForEach(jobs) { job in
-                LabeledContent(job.name, value: job.conclusion ?? job.status)
+                VStack(alignment: .leading) {
+                    LabeledContent(job.name, value: job.conclusion ?? job.status)
+                    if job.status == "completed" {
+                        Button("Load job log") { loadLog(job) }.disabled(busy)
+                    }
+                }
             }
         }
     }
@@ -270,6 +284,29 @@ struct GitHubRunView: View {
         perform {
             try await GitHubActionsClient().cancel(run: id, repository: repository, token: token)
             status = "GitHub accepted cancellation. Refresh to check the final status."
+        }
+    }
+
+    private func loadLog(_ job: GitHubActionsProtocol.Job) {
+        perform {
+            let result = try await GitHubActionsClient().jobLog(job.id, repository: repository, token: token)
+            log = JobLog(id: job.id, title: job.name, text: result.text, truncated: result.truncated)
+        }
+    }
+
+    private func jobLogSheet(_ log: JobLog) -> some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if log.truncated {
+                        Text("Showing the first 128 KiB. Open full logs on GitHub to see the rest.")
+                            .font(.caption)
+                    }
+                    Text(verbatim: log.text).font(.caption.monospaced()).textSelection(.enabled)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding()
+            }
+            .navigationTitle(log.title)
+            .toolbar { Button("Done") { self.log = nil } }
         }
     }
 

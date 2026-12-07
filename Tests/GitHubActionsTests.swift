@@ -10,6 +10,10 @@ final class GitHubActionsTests: XCTestCase {
         let browse = try GitHubActionsProtocol.request(.recentRuns, repository: repo, token: "")
         XCTAssertEqual(browse.url?.absoluteString, "https://api.github.com/repos/owner/repo/actions/runs?per_page=30")
         XCTAssertNil(browse.value(forHTTPHeaderField: "Authorization"))
+        let log = try GitHubActionsProtocol.request(.jobLog(123), repository: repo, token: "fixture")
+        XCTAssertEqual(log.url?.path, "/repos/owner/repo/actions/jobs/123/logs")
+        XCTAssertEqual(log.httpMethod, "GET")
+        XCTAssertThrowsError(try GitHubActionsProtocol.request(.jobLog(-1), repository: repo, token: "fixture"))
         XCTAssertThrowsError(try GitHubActionsProtocol.request(.cancel(42), repository: repo, token: ""))
         XCTAssertThrowsError(try GitHubActionsProtocol.request(.jobs(0), repository: repo, token: "example"))
         for input in ["-main", "main..other", "bad//path", "foo/.lock", "foo.lock", "foo\nmain"] {

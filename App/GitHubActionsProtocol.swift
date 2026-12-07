@@ -105,7 +105,7 @@ enum GitHubActionsProtocol {
     struct DispatchReceipt: Decodable { let workflowRunId: Int }
 
     enum Operation {
-        case workflows, recentRuns, run(Int), jobs(Int), artifacts(Int), archive(Int), codespaces
+        case workflows, recentRuns, run(Int), jobs(Int), jobLog(Int), artifacts(Int), archive(Int), codespaces
         case dispatch(workflow: Int, ref: String, inputs: [String: String] = [:])
         case cancel(Int)
     }
@@ -156,6 +156,7 @@ enum GitHubActionsProtocol {
         case .recentRuns: relativePath = "/runs"; query = [URLQueryItem(name: "per_page", value: "30")]
         case .run(let run): relativePath = "/runs/" + (try id(run))
         case .jobs(let run): relativePath = "/runs/" + (try id(run)) + "/jobs"; query = [URLQueryItem(name: "per_page", value: "50")]
+        case .jobLog(let job): relativePath = "/jobs/" + (try id(job)) + "/logs"
         case .artifacts(let run): relativePath = "/runs/" + (try id(run)) + "/artifacts"; query = [URLQueryItem(name: "per_page", value: "50")]
         case .archive(let artifact): relativePath = "/artifacts/" + (try id(artifact)) + "/zip"
         case .dispatch(let workflow, let ref, let inputs):

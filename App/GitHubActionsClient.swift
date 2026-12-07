@@ -30,11 +30,8 @@ final class GitHubActionsClient: NSObject, URLSessionTaskDelegate, @unchecked Se
 
     func export(_ artifact: GitHubActionsProtocol.Artifact, repository: GitHubActionsProtocol.Repository, token: String) async throws -> Data {
         guard artifact.mayExport, let checksum = artifact.sha256 else { throw GitHubActionsProtocol.Failure.archive }
-        let request = try GitHubActionsProtocol.request(.archive(artifact.id), repository: repository, token: token)
-        let redirect = try await read(request, status: [302], limit: 0)
-        guard let location = redirect.http.value(forHTTPHeaderField: "Location") else { throw GitHubActionsProtocol.Failure.archive }
-        let asset = try GitHubActionsProtocol.assetRequest(location)
-        let response = try await read(asset, status: [200], limit: artifact.sizeInBytes)
+        let response = try await signedAsset(.archive(artifact.id), repository: repository, token: token,
+                                             limit: artifact.sizeInBytes)
         let data = response.data
         let actual = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         guard data.count == artifact.sizeInBytes, actual == checksum,
@@ -42,7 +39,28 @@ final class GitHubActionsClient: NSObject, URLSessionTaskDelegate, @unchecked Se
         return data
     }
 
-    private func read(_ request: URLRequest, status: Set<Int>, limit: Int) async throws -> (data: Data, http: HTTPURLResponse) {
+    func jobLog(_ job: Int, repository: GitHubActionsProtocol.Repository, token: String) async throws -> (text: String, truncated: Bool) {
+        let response = try await signedAsset(.jobLog(job), repository: repository, token: token, limit: 128 * 1024,
+                                             allowTruncation: true)
+        return (String(decoding: response.data, as: UTF8.self), response.truncated)
+    }
+
+    private func signedAsset(_ operation: GitHubActionsProtocol.Operation, repository: GitHubActionsProtocol.Repository,
+                             token: String, limit: Int, allowTruncation: Bool = false) async throws -> Response {
+        let request = try GitHubActionsProtocol.request(operation, repository: repository, token: token)
+        let redirect = try await read(request, status: [302], limit: 0)
+        guard let location = redirect.http.value(forHTTPHeaderField: "Location") else { throw GitHubActionsProtocol.Failure.response }
+        let asset = try GitHubActionsProtocol.assetRequest(location)
+        return try await read(asset, status: [200], limit: limit, allowTruncation: allowTruncation)
+    }
+
+    private struct Response {
+        var data: Data
+        var http: HTTPURLResponse
+        var truncated = false
+    }
+
+    private func read(_ request: URLRequest, status: Set<Int>, limit: Int, allowTruncation: Bool = false) async throws -> Response {
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil
         config.urlCredentialStorage = nil
@@ -55,16 +73,19 @@ final class GitHubActionsClient: NSObject, URLSessionTaskDelegate, @unchecked Se
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw GitHubActionsProtocol.Failure.response }
         guard status.contains(http.statusCode) else { throw GitHubActionsProtocol.Failure.http(http.statusCode) }
-        if limit == 0 { return (Data(), http) }
-        guard http.expectedContentLength <= Int64(limit) else { throw GitHubActionsProtocol.Failure.archive }
+        if limit == 0 { return Response(data: Data(), http: http) }
+        guard allowTruncation || http.expectedContentLength <= Int64(limit) else { throw GitHubActionsProtocol.Failure.archive }
         var data = Data()
-        if http.expectedContentLength > 0 { data.reserveCapacity(Int(http.expectedContentLength)) }
+        if http.expectedContentLength > 0 { data.reserveCapacity(Int(min(http.expectedContentLength, Int64(limit)))) }
         for try await byte in bytes {
-            guard data.count < limit else { throw GitHubActionsProtocol.Failure.archive }
+            if data.count == limit {
+                if allowTruncation { return Response(data: data, http: http, truncated: true) }
+                throw GitHubActionsProtocol.Failure.archive
+            }
             data.append(byte)
             if data.count & 0x3fff == 0 { try Task.checkCancellation() }
         }
         try Task.checkCancellation()
-        return (data, http)
+        return Response(data: data, http: http)
     }
 }
