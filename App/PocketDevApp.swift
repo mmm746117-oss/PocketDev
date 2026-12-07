@@ -154,7 +154,7 @@ struct WorkspaceView: View {
             }
         }
     }
-    private var workspace:some View {
+    private var workspaceNavigation:some View {
         NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
             explorerColumn
             .navigationSplitViewColumnWidth(min: 180, ideal: CGFloat(layout.explorerWidth), max: 380)
@@ -190,6 +190,10 @@ struct WorkspaceView: View {
         } detail: {
             workspaceDetail
         }
+    }
+
+    private var workspaceEditorSheets: some View {
+        workspaceNavigation
         .sheet(isPresented: $showCompactChat, onDismiss: openPendingChatDestination) { NavigationStack { chatPane.navigationTitle("AI Chat").toolbar{Button("Done"){showCompactChat=false}} } }
         .sheet(isPresented:$showQuickOpen) { QuickOpenView(paths:orderedPaths,recent:Array(tabs.reversed()).map{relativeName($0)},open:openPath) }
         .preferredColorScheme(editorAppearance=="light" ? .light:editorAppearance=="dark" ? .dark:nil)
@@ -228,6 +232,10 @@ struct WorkspaceView: View {
             Button("Go"){if let line=Int(lineInput),let offset=EditorFind.lineOffset(source,line:line){preview=false;editorJump=EditorJump(line:line,offset:offset)}else{error="Line does not exist."}}
             Button("Cancel",role:.cancel){}
         }
+    }
+
+    private var workspaceProjectSheets: some View {
+        workspaceEditorSheets
         .sheet(isPresented: $showExecutionBackends, onDismiss: openExecutionBackend) {
             ExecutionBackendsView(file: loaded == selected && !preview ? loaded : nil) { nextExecutionBackend = $0 }
         }
@@ -259,6 +267,10 @@ struct WorkspaceView: View {
             else { requestedRun = nil }
             persistSession()
         }
+    }
+
+    private var workspaceFileSheets: some View {
+        workspaceProjectSheets
         .alert(createFolderMode ? "New folder":"New file", isPresented: $showCreate) {
             TextField(createFolderMode ? "src" : "main.js", text: $name)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -319,6 +331,10 @@ struct WorkspaceView: View {
                 }catch{return false}
             })
         }
+    }
+
+    private var workspaceAgentSheets: some View {
+        workspaceFileSheets
         .sheet(isPresented:$showAgentTasks){
             AgentTaskView(root:root,paths:orderedPaths,beforeRun:{save()},afterRun:{refresh();indexRevision=UUID()},applyRepairPlan:applyProjectAgent)
         }
@@ -391,6 +407,10 @@ struct WorkspaceView: View {
                 }
             }
         }
+    }
+
+    private var workspaceLifecycle: some View {
+        workspaceAgentSheets
         .task(id: fileRevision) {
             guard scenePhase == .active else { return }
             let base = root
@@ -443,6 +463,10 @@ struct WorkspaceView: View {
                 if !Task.isCancelled { indexStatus = "Index unavailable; local completion remains active" }
             }
         }
+    }
+
+    private var workspace: some View {
+        workspaceLifecycle
         .onChange(of: selected) { old, new in
             editorJump = nil
             cursorOffset = 0
