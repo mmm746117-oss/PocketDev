@@ -486,3 +486,5 @@ Read the integration, limitations, security and roadmap records. IMPLEMENTATION_
 
 
 Native engine compile qualification workflow queued: [run 47854950346](https://github.com/mmm746117-oss/PocketDev/actions/runs/47854950346), revision f5daa1231eb80385bdca2873e2ef6e077e25f580. Separate from the IPA build; pinned upstream Cargo library check and portable regression run. Added an explicit opt-in real-turn and disposable-file qualification script for a host with an official ChatGPT login. It has not been executed here; no account authorization or Apple SDK is available in this environment. No claim of native engine build or authenticated success.
+
+Portable core job 146753294293 in run 47854950346 completed successfully: 93/93 tests, 0 failures (including the three new host protocol tests). Embedded Apple target job remains queued at last check. Native sidebar and live host behavior are not qualified. Owner's ongoing directive authorizes a single integrated IPA compilation batch for host client; retain #59 as prior qualified artifact.
