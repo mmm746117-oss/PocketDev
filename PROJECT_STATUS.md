@@ -441,3 +441,7 @@ Restore the secondary editor and its orientation per project, preserve the open 
 ### Execution chooser and Source Control
 
 The execution chooser now recommends a compatible destination for a local script, GitHub build or remote workspace. It still requires a user selection and preserves existing source, execution and cost review. Corrected selected-file staging for nested Git repositories. Local staging and commits are visible before the remote controls, which remain available. Added in-app diagnostic fixtures for split/panel persistence, fuzzy discovery and no-overwrite duplication. Portable regression suite passed 82 cases. Native UI and authorized Git/GitHub operation still need qualification.
+
+### Build #54 qualification
+
+GitHub Actions run [47767861922](https://github.com/mmm746117-oss/PocketDev/actions/runs/47767861922) passed all five jobs for revision `3ecc241db85d28461aee1530f0726876c53972d5`. Swift 5.10 CI ran 79 portable tests with zero failures. Native iOS Release compiled and packaged on the macOS runner with Python, shell, Git and WebAssembly enabled. The push-triggered job skipped the simulator regression step. The IPA is unsigned. Installation, LiveContainer, VoiceOver, iPhone and iPad UX are pending physical qualification. The Explorer/split/terminal and routing/Git follow-ups are on main and remain queued for one integrated qualification batch.

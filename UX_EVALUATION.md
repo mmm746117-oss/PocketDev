@@ -71,3 +71,21 @@ Split orientation, second file and reading position now restore per project. The
 The reusable Explorer benchmark ran seven alternating paired trials on Linux x86-64 with Swift 6.2.1, 10,100 synthetic entries and eight expansion states per trial. Median elapsed time for the eight operations was 335.035 ms when regrouping and sorting each time and 0.126 ms when reusing the tree. Output rows were compared for equality. The reused-tree measurement excludes the once-per-scan construction cost. This is a portable data-structure benchmark; iPad rendering, scrolling, launch time and energy remain unmeasured.
 
 Source walkthrough of the routing follow-up found that available destinations had equal emphasis and nested Git staging passed a workspace-relative path to a nested repository. The chooser now recommends within the selected intent. Source Control uses the path relative to its active repository and groups network actions under a disclosure. Test choosing a Python/JavaScript file offline, a Rust file with trusted execution, workflow builds and Codespaces handoff. In a disposable nested repository, open one file inside and one file outside the active repository, then verify that only the correct path can be staged. Timing and interaction counts remain unmeasured.
+
+## Overhaul coverage and gates
+
+| Phase | Evidence available | Remaining acceptance work |
+|---|---|---|
+| A Workspace | Source review, geometry and session fixture tests | iPhone rotation, short keyboard viewports, external display and actual drag/restore. Toolbar customization is open. |
+| B Commands | Portable ranking/history and new XCUI flow | Execute XCUI and physical keyboard focus tests. Custom bindings remain open. |
+| C Explorer/projects | Native tree/filter source plus portable real-filesystem operations and hierarchy benchmark | Multiple selection, bulk operations, drag/drop, favorites and ZIP exchange remain open. |
+| D Editor | Existing Runestone/Basic views, manual completion, find/replace, split/caret fixtures | Real editor restoration, keyboard and selection acceptance. Full folding, automatic AI ghost text and full semantic refactors remain open. |
+| E Terminal | Native runtime baselines and editor dock source review | Docked auxiliary tabs, multiple named sessions, output search and physical live input acceptance. |
+| F AI | Existing reviewed edits, provider settings and portable proposal fixtures; visible Agent entry | Unified timeline and mode history, provider profiles, broader tools, consented provider and device verification. |
+| G Execution | Intent-based portable recommendations, reviewed local/remote interfaces | Network/quotas/preferences, richer shared configurations and persistent native remote sessions. |
+| H Git/GitHub | Baseline offline Git, read-only public Actions metadata, native controls for reviewed operations | Actual nested staging with UI, merge conflict support and private signed-in build/cancel/export qualification. |
+| I Presets | Native preset menu and model persistence tests | Real split/AI/Focus transition and per-project restoration in compact and regular widths. |
+| J Reliability/accessibility | Safer remote-sheet fallback, accessibility labels and scripted audits | Simulator and VoiceOver execution and beginner onboarding journeys. |
+| K Performance | Explorer data-structure benchmark | Measure end-to-end app startup, editor/terminal latency, memory, indexing and thermal behavior on M1. |
+| L Desktop readiness | Versioned portable task/worker contracts and Linux core tests | Native Windows client, installed toolchain discovery, low-spec qualification and project interchange. |
+| M Testing | Portable regressions, in-app fixtures, authoring of XCUI/Maestro flows and device checklist | Execute simulator/device UX flows and private service acceptance separately. |

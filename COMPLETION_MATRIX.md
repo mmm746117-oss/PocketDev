@@ -1,6 +1,6 @@
 # PocketDev completion matrix
 
-Build #53 (20d2d65) passed all five integrated jobs, including native iOS Release and 72 Swift tests. Build #52 has a supplied iPad report with 34 passes and one workspace replacement failure. Build #49 remains the previous all-pass physical iPad baseline. Device requalification of replacement and live account checks remain pending.
+Build #54 (3ecc241) passed all five integrated jobs, including native iOS Release and 79 Swift tests. Follow-up main has 82 passing portable tests. Build #52 has a supplied iPad report with 34 passes and one workspace replacement failure. Build #49 remains the previous all-pass physical iPad baseline. Device requalification of replacement and live account checks remain pending.
 
 | Requirement | Status | Evidence and remaining gate |
 |---|---|---|
@@ -22,7 +22,7 @@ Build #53 (20d2d65) passed all five integrated jobs, including native iOS Releas
 | Local AI Studio, model import/download, inference, resource governance and benchmarks | Not implemented | No bundled engine or measured model qualification on iPad or Windows. |
 | Windows client, installed toolchains and interoperable workflows | Not implemented | WSL is an optional worker host. Native Windows client, cross-platform testing and interoperability remain open. |
 | Reliability, accessibility, performance, release and deploy | Partially implemented | Disposable diagnostics, baseline CI/IPA, bounded indexing and separate launch gates exist. Latest native regression, recovery drills, accessibility, long workloads, privacy, license inventory, signing and deployment remain open. |
-| Publish accumulated checkpoints and run native CI for them | CI verified | The repository owner connection published all eight checkpoints with matching source trees. Build #53 incorporated the UX changes and Pro 4–6 batch and passed CI. Later follow-ups have portable qualification and await the next native batch. |
+| Publish accumulated checkpoints and run native CI for them | CI verified | Build #54 includes the workspace overhaul, bounded GitHub job-log previews and Codespaces browser handoff. Follow-up main includes split restoration, terminal retention, file duplication, intent-based routing and nested Git staging. Those follow-ups have portable evidence and await the next native batch. |
 
 ## Completion order
 
